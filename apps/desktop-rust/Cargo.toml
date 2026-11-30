@@ -1,0 +1,12 @@
+[package]
+name = "memo-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { package = "gpui-unofficial", version = "=1.29.3" }
+gpui_platform = { package = "gpui-platform-gpui-unofficial", version = "=1.29.3" }
+futures = "0.3.34"
+serde_json = "1.0.154"
+unicode-segmentation = "1.13.3"
