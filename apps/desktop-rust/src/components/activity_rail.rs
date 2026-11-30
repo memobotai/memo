@@ -1,4 +1,4 @@
-use gpui::{App, ClickEvent, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{App, ClickEvent, IntoElement, Window, div, prelude::*, px, rgb, svg};
 
 
 pub fn activity_rail(
@@ -17,10 +17,15 @@ pub fn activity_rail(
         .border_color(rgb(crate::theme::current().border))
         .py_2()
         .gap_2()
-        .child(rail_button("◫", !settings_open, "activity-chat", on_chat))
+        .child(rail_button(
+            include_bytes!("../assets/chat.svg"),
+            !settings_open,
+            "activity-chat",
+            on_chat,
+        ))
         .child(div().flex_1())
         .child(rail_button(
-            "⚙",
+            include_bytes!("../assets/settings.svg"),
             settings_open,
             "activity-settings",
             on_settings,
@@ -28,7 +33,7 @@ pub fn activity_rail(
 }
 
 fn rail_button(
-    icon: &'static str,
+    icon_data: &'static [u8],
     active: bool,
     id: &'static str,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -42,8 +47,13 @@ fn rail_button(
         .rounded_md()
         .bg(rgb(if active { crate::theme::current().surface } else { crate::theme::current().rail }))
         .text_color(rgb(if active { crate::theme::current().blue } else { crate::theme::current().subtext }))
-        .text_base()
-        .child(icon)
+        .child(
+            svg()
+                .data(icon_data)
+                .w(px(20.))
+                .h(px(20.))
+                .text_color(rgb(if active { crate::theme::current().blue } else { crate::theme::current().subtext })),
+        )
         .cursor_pointer()
         .on_click(on_click)
 }

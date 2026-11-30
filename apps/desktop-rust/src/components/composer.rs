@@ -1,7 +1,8 @@
 use gpui::{
-    App, ClickEvent, Entity, Focusable, IntoElement, MouseButton, SharedString, Window, div,
-    prelude::*, px, rgb,
+    Animation, AnimationExt as _, App, ClickEvent, Entity, Focusable, IntoElement, MouseButton,
+    SharedString, Window, div, prelude::*, px, rgb, svg,
 };
+use std::time::Duration;
 
 use super::text_input::ComposerInput;
 
@@ -38,7 +39,7 @@ pub fn composer(
                     .flex()
                     .flex_wrap()
                     .gap_1()
-                    .children(attachments.into_iter().map(|name| {
+                    .children(attachments.into_iter().enumerate().map(|(index, name)| {
                         div()
                             .rounded_full()
                             .bg(rgb(crate::theme::current().surface))
@@ -46,6 +47,11 @@ pub fn composer(
                             .py_1()
                             .text_xs()
                             .child(name)
+                            .with_animation(
+                                format!("attachment-{index}"),
+                                Animation::new(Duration::from_millis(200)).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                                |this, t| this.opacity(t).mb(px(-4. * (1.0 - t))),
+                            )
                     })),
             )
         })
@@ -61,11 +67,16 @@ pub fn composer(
                 .justify_center()
                 .text_color(rgb(crate::theme::current().surface))
                 .bg(rgb(crate::theme::current().subtext))
-                .text_lg()
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(crate::theme::current().surface)).text_color(rgb(crate::theme::current().text)))
                 .on_click(on_attach)
-                .child("+"),
+                .child(
+                    svg()
+                        .data(include_bytes!("../assets/attach_file.svg"))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .text_color(rgb(crate::theme::current().surface)),
+                ),
         )
         .child(input)
         .child(if sending {
@@ -80,11 +91,16 @@ pub fn composer(
                 .justify_center()
                 .bg(rgb(crate::theme::current().red))
                 .text_color(rgb(crate::theme::current().rail))
-                .text_sm()
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(crate::theme::current().text)))
                 .on_click(on_stop)
-                .child("■")
+                .child(
+                    svg()
+                        .data(include_bytes!("../assets/stop.svg"))
+                        .w(px(14.))
+                        .h(px(14.))
+                        .text_color(rgb(crate::theme::current().rail)),
+                )
                 .into_any_element()
         } else {
             div()
@@ -102,13 +118,22 @@ pub fn composer(
                 } else {
                     crate::theme::current().subtext
                 }))
-                .text_sm()
                 .when(can_send, |this| {
                     this.cursor_pointer()
                         .hover(|style| style.bg(rgb(crate::theme::current().lavender)))
                         .on_click(on_send)
                 })
-                .child("↑")
+                .child(
+                    svg()
+                        .data(include_bytes!("../assets/send.svg"))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .text_color(rgb(if can_send {
+                            crate::theme::current().base
+                        } else {
+                            crate::theme::current().subtext
+                        })),
+                )
                 .into_any_element()
         })
 }

@@ -1,8 +1,8 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
-    App, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseDownEvent, SharedString, Window,
-    div, prelude::*, px, rgb,
+    Animation, AnimationExt as _, App, FocusHandle, FontWeight, IntoElement, KeyDownEvent,
+    MouseDownEvent, SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
 use super::brand::brand;
@@ -60,10 +60,20 @@ fn search_field(
         .py_1()
         .text_sm()
         .text_color(rgb(crate::theme::current().subtext))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            svg()
+                .data(include_bytes!("../assets/search.svg"))
+                .w(px(16.))
+                .h(px(16.))
+                .text_color(rgb(crate::theme::current().subtext)),
+        )
         .child(if search.is_empty() {
-            "⌕   Search agents…".to_string()
+            "Search agents…".to_string()
         } else {
-            format!("⌕   {search}")
+            search.to_string()
         })
 }
 
@@ -98,7 +108,14 @@ fn agent_list(
                 .py_1()
                 .text_sm()
                 .text_color(rgb(crate::theme::current().subtext))
-                .child("＋  Create agent")
+                .child(
+                    svg()
+                        .data(include_bytes!("../assets/add.svg"))
+                        .w(px(16.))
+                        .h(px(16.))
+                        .text_color(rgb(crate::theme::current().subtext)),
+                )
+                .child("Create agent")
                 .cursor_pointer()
                 .id("create-agent")
                 .on_click(move |_, window, cx| on_create(window, cx)),
@@ -111,6 +128,7 @@ fn agent_row(
     on_select: Rc<dyn Fn(SharedString, &mut Window, &mut App)>,
 ) -> impl IntoElement {
     let title = agent.clone();
+    let anim_id = format!("agent-row-{}", agent);
     div()
         .id(format!("agent-{}", agent))
         .flex()
@@ -143,9 +161,20 @@ fn agent_row(
                 .child(div().text_xs().text_color(rgb(crate::theme::current().subtext)).child("Assistant")),
         )
         .when(selected, |this| {
-            this.child(div().text_sm().text_color(rgb(crate::theme::current().blue)).child("✓"))
+            this.child(
+                svg()
+                    .data(include_bytes!("../assets/check.svg"))
+                    .w(px(16.))
+                    .h(px(16.))
+                    .text_color(rgb(crate::theme::current().blue)),
+            )
         })
         .on_click(move |_, window, cx| on_select(title.clone(), window, cx))
+        .with_animation(
+            anim_id,
+            Animation::new(Duration::from_millis(150)).with_easing(|t| 1.0 - (1.0 - t).powi(2)),
+            |this, t| this.opacity(t).ml(px(-8. * (1.0 - t))),
+        )
 }
 
 fn settings_link(on_settings: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
@@ -155,7 +184,17 @@ fn settings_link(on_settings: impl Fn(&mut Window, &mut App) + 'static) -> impl 
         .py_2()
         .text_sm()
         .text_color(rgb(crate::theme::current().subtext))
-        .child("⚙   Settings")
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            svg()
+                .data(include_bytes!("../assets/settings.svg"))
+                .w(px(16.))
+                .h(px(16.))
+                .text_color(rgb(crate::theme::current().subtext)),
+        )
+        .child("Settings")
         .cursor_pointer()
         .id("open-settings")
         .on_click(move |_, window, cx| on_settings(window, cx))

@@ -1,6 +1,6 @@
 use gpui::{
     Animation, AnimationExt as _, App, ClickEvent, Entity, FontWeight, IntoElement, MouseButton,
-    ScrollHandle, SharedString, Window, div, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 use std::{rc::Rc, time::Duration};
 
@@ -91,7 +91,13 @@ fn header(active_agent: SharedString) -> impl IntoElement {
                 .gap_2()
                 .text_xs()
                 .text_color(rgb(crate::theme::current().subtext))
-                .child("●")
+                .child(
+                    svg()
+                        .data(include_bytes!("../assets/circle.svg"))
+                        .w(px(8.))
+                        .h(px(8.))
+                        .text_color(rgb(crate::theme::current().green)),
+                )
                 .child("Gateway"),
         )
 }
@@ -164,9 +170,11 @@ fn message_bubble(
     );
     div()
         .flex()
+        .justify_center()
         .child(
             div()
                 .max_w(px(720.))
+                .w_full()
                 .rounded_md()
                 .bg(rgb(if surface {
                     crate::theme::current().surface
@@ -343,6 +351,7 @@ fn settings_panel(
                             let section: SharedString = (*name).into();
                             let action = on_section.clone();
                             let active = selected.as_ref() == *name;
+                            let anim_id = format!("settings-{}", name.replace(' ', "-").to_lowercase());
                             div()
                                 .id(format!(
                                     "settings-{}",
@@ -365,6 +374,11 @@ fn settings_panel(
                                 .child(*name)
                                 .cursor_pointer()
                                 .on_click(move |_, _, cx| action(section.clone(), cx))
+                                .with_animation(
+                                    anim_id,
+                                    Animation::new(Duration::from_millis(150)).with_easing(|t| 1.0 - (1.0 - t).powi(2)),
+                                    |this, t| this.opacity(t).ml(px(-4. * (1.0 - t))),
+                                )
                         }))
                         .child(div().flex_1())
                         .child(
@@ -375,7 +389,17 @@ fn settings_panel(
                                 .py_2()
                                 .text_sm()
                                 .text_color(rgb(crate::theme::current().subtext))
-                                .child("←  Back to chat")
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    svg()
+                                        .data(include_bytes!("../assets/arrow_back.svg"))
+                                        .w(px(16.))
+                                        .h(px(16.))
+                                        .text_color(rgb(crate::theme::current().subtext)),
+                                )
+                                .child("Back to chat")
                                 .cursor_pointer()
                                 .on_click(on_back),
                         ),
@@ -517,6 +541,7 @@ fn settings_detail(
                         let label: SharedString = (*label).into();
                         let action = on_theme.clone();
                         let active = theme_name.as_ref() == name;
+                        let anim_id = format!("theme-{name}");
                         div()
                             .id(format!("theme-{name}"))
                             .flex_1()
@@ -536,6 +561,11 @@ fn settings_detail(
                             .child(label)
                             .cursor_pointer()
                             .on_click(move |_, _, cx| action(name, cx))
+                            .with_animation(
+                                anim_id,
+                                Animation::new(Duration::from_millis(150)),
+                                |this, t| this.opacity(t).mt(px(-2. * (1.0 - t))),
+                            )
                     }))
             }))
         })

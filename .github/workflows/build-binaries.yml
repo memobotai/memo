@@ -43,7 +43,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y portaudio19-dev
       - name: Install Tauri dependencies (Linux)
         if: matrix.os == 'ubuntu-latest'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.0-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev
+        run: sudo apt update && sudo apt install libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
       - name: Install audio build dependencies (macOS)
         if: matrix.os == 'macos-latest'
         run: brew install portaudio

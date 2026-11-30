@@ -1,32 +1,43 @@
-# Memo Desktop (GPUI)
+# Memo Desktop (Rust)
 
-This is the staged Rust port of `apps/desktop`. The existing Electron desktop
-remains the behavior and design reference while each feature area is migrated.
+A desktop application built with Rust and GPUI.
 
-## Stages
+## Building
 
-1. **Setup** — Rust package and GPUI dependency. Complete.
-2. **Basic UI** — app window, navigation, chat composer, agent controls, and settings preview. In progress.
-3. **Memo gateway** — starts or connects to the local gateway and sends chat requests. In progress.
-4. **Bots** — agent and bot setup, selection, and conversations.
+### Prerequisites
 
-## Requirements
+- Rust 1.95.0 or later
+- For macOS: Xcode command line tools
+- For Linux: X11 and Wayland development libraries
+- For Windows: MSVC toolchain
 
-- Stable Rust with Cargo (edition 2024).
-- The native build dependencies required by GPUI for your operating system.
+### Build Instructions
 
-GPUI is actively developed. This project pins matching released GPUI and
-platform crates so dependency resolution does not silently follow a moving Git
-branch. Review their release notes before upgrading them together.
+```bash
+# Navigate to the desktop-rust directory
+cd apps/desktop-rust
 
-## Run
-
-From this directory:
-
-```sh
+# Build and run
 cargo run
+
+# Release build
+cargo build --release
 ```
 
-Agent creation is currently local to the session. Settings is a preview, and
-the search field is not wired yet. Chat requests use the local Memo gateway;
-the gateway must have a configured provider runtime before it can answer.
+## Platform-Specific Notes
+
+### macOS
+- Uses native window decorations (traffic light buttons) with custom titlebar overlay
+- Theme config stored in `~/Library/Application Support/memo-desktop/theme`
+- Key bindings use Command (⌘) modifier
+
+### Linux
+- Uses native window decorations with custom titlebar overlay
+- Theme config stored in `~/.config/memo-desktop/theme`
+- Supports both X11 and Wayland
+- Key bindings support both Ctrl and Command modifiers
+
+### Windows
+- Uses native window decorations with custom titlebar overlay
+- Theme config stored in `%APPDATA%\memo-desktop\theme`
+- Key bindings support both Ctrl and Command modifiers
