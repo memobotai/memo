@@ -7,7 +7,7 @@ use futures::{StreamExt, channel::mpsc, future::{AbortHandle, Abortable}};
 use gpui::{
     App, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
     MouseDownEvent, PathPromptOptions, Render, ScrollHandle, SharedString, Task, Window,
-    div, prelude::*, px, rgb,
+    div, prelude::*, rgb,
 };
 use std::{collections::HashMap, process::Child, rc::Rc};
 
@@ -29,7 +29,7 @@ pub struct MemoDesktop {
 }
 
 impl Render for MemoDesktop {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let entity = cx.entity().downgrade();
         let on_select = Rc::new({
             let entity = entity.clone();
@@ -205,7 +205,7 @@ impl Render for MemoDesktop {
             .h_full()
             .bg(rgb(theme::current().base))
             .text_color(rgb(theme::current().text))
-            .child(titlebar(false))
+            .child(titlebar(window.is_maximized()))
             .child(
                 div()
                     .flex()
