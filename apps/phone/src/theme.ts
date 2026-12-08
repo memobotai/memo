@@ -1,0 +1,26 @@
+export const colors = {
+  light: {
+    background: "#faf8f5",
+    sidebar: "#f7f3ee",
+    card: "#ffffff",
+    foreground: "#1c1917",
+    mutedForeground: "#78716c",
+    border: "#e7e0d8",
+    primary: "#1c1917",
+    primaryForeground: "#faf8f5",
+    brand: "#1e3a8a",
+    muted: "#f4f0ea",
+  },
+  dark: {
+    background: "#2a2a2a",
+    sidebar: "#0c0a09",
+    card: "#171412",
+    foreground: "#f5f1ea",
+    mutedForeground: "#a8a29a",
+    border: "#2c2823",
+    primary: "#f5f1ea",
+    primaryForeground: "#1c1917",
+    brand: "#93c5fd",
+    muted: "#26221e",
+  },
+} as const;

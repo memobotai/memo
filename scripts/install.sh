@@ -83,6 +83,25 @@ exec uv run memo "\$@"
 EOF
 chmod +x "${MEMO_BIN}/memo"
 
+SERVICE_CHOICE="${MEMO_ENABLE_GATEWAY_SERVICE:-}"
+if [ -z "${SERVICE_CHOICE}" ]; then
+  printf "Start the Memo gateway automatically when you sign in? [y/N] "
+  if [ -r /dev/tty ]; then
+    read -r SERVICE_CHOICE </dev/tty || SERVICE_CHOICE=""
+  else
+    SERVICE_CHOICE=""
+    printf "\n"
+  fi
+fi
+case "${SERVICE_CHOICE}" in
+  1|[Yy]|[Yy][Ee][Ss])
+    uv run memo gateway service enable
+    ;;
+  *)
+    echo "Gateway auto-start was not enabled. Run 'memo gateway service enable' later."
+    ;;
+esac
+
 PATH_LINE='export PATH="$HOME/.memo/bin:$PATH"'
 add_path_to_profile() {
   profile="$1"

@@ -81,6 +81,19 @@ if (($env:Path -split ";") -notcontains $MemoBin) {
   -UninstallScript (Join-Path $MemoApp "scripts\uninstall.ps1") `
   -DisplayVersion ((Get-Content (Join-Path $MemoApp "package.json") -Raw | ConvertFrom-Json).version)
 
+$ServiceChoice = $env:MEMO_ENABLE_GATEWAY_SERVICE
+if ([string]::IsNullOrWhiteSpace($ServiceChoice)) {
+  $ServiceChoice = Read-Host "Start the Memo gateway automatically when you sign in? [y/N]"
+}
+if ($ServiceChoice -match "^(1|y|yes)$") {
+  uv run memo gateway service enable
+  if ($LASTEXITCODE -ne 0) {
+    throw "Could not enable the Memo gateway auto-start task."
+  }
+} else {
+  Write-Host "Gateway auto-start was not enabled. Run 'memo gateway service enable' later."
+}
+
 Write-Host "Memo CLI installed in $MemoApp and added to PATH."
 Write-Host "Memo is available in the Start menu and as 'memo' in a new terminal."
 Write-Host "The first Start menu launch (or 'memo desktop') builds the desktop app."

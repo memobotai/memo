@@ -37,6 +37,7 @@ export default function App() {
   const [prereqs, setPrereqs] = useState<Prerequisite[] | null>(null);
   const [status, setStatus] = useState<InstallStatus | null>(null);
   const [running, setRunning] = useState(false);
+  const [enableGatewayService, setEnableGatewayService] = useState(false);
   const [exitCode, setExitCode] = useState<number | null>(null);
   const [step, setStep] = useState(0);
   const [logs, setLogs] = useState<LogLine[]>([]);
@@ -83,7 +84,7 @@ export default function App() {
     setStep(0);
     setLogs([]);
     try {
-      await invoke<number>("run_install");
+      await invoke<number>("run_install", { enableGatewayService });
     } catch (e) {
       setLogs((prev) => [
         ...prev,
@@ -131,6 +132,22 @@ export default function App() {
             ))}
           </ul>
         )}
+
+        <label className="service-option">
+          <input
+            type="checkbox"
+            checked={enableGatewayService}
+            disabled={running}
+            onChange={(event) => setEnableGatewayService(event.target.checked)}
+          />
+          <span>
+            <strong>Start the Memo gateway automatically at sign-in</strong>
+            <small>
+              Runs in the background for this user. You can change this later
+              with <code>memo gateway service enable</code>.
+            </small>
+          </span>
+        </label>
 
         {!running && exitCode === null && (
           <button className="primary" disabled={!canInstall} onClick={startInstall}>

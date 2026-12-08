@@ -115,7 +115,10 @@ fn spawn_reader(app: AppHandle, stream: &'static str, reader: Box<dyn Read + Sen
 }
 
 #[tauri::command]
-async fn run_install(app: AppHandle) -> Result<i32, String> {
+async fn run_install(
+    app: AppHandle,
+    enable_gateway_service: bool,
+) -> Result<i32, String> {
     let script = find_install_script(&app)
         .ok_or_else(|| "Could not locate the Memo install script.".to_string())?;
 
@@ -130,7 +133,12 @@ async fn run_install(app: AppHandle) -> Result<i32, String> {
             c.arg(&script);
             c
         };
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.env(
+            "MEMO_ENABLE_GATEWAY_SERVICE",
+            if enable_gateway_service { "1" } else { "0" },
+        )
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
         let mut child = cmd
             .spawn()

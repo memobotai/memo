@@ -37,6 +37,27 @@ def build_parser() -> argparse.ArgumentParser:
         default=int(os.environ.get("GATEWAY_PORT", "4000")),
         help="Port on which the gateway listens.",
     )
+    gateway_commands = gateway.add_subparsers(dest="gateway_action")
+    gateway_service = gateway_commands.add_parser(
+        "service",
+        help="Manage the gateway's automatic startup service",
+    )
+    gateway_service.add_argument(
+        "action",
+        choices=("enable", "disable", "status"),
+        help="Install/start, remove, or inspect the gateway service",
+    )
+    gateway_service.add_argument(
+        "--host",
+        default=os.environ.get("MEMO_GATEWAY_SERVICE_HOST", "127.0.0.1"),
+        help="Interface for the auto-start gateway.",
+    )
+    gateway_service.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("MEMO_GATEWAY_SERVICE_PORT", "4010")),
+        help="Port for the auto-start gateway.",
+    )
     desktop = subparsers.add_parser("desktop", help="Launch the Memo desktop application")
     desktop.add_argument(
         "--host",
@@ -170,7 +191,25 @@ def try_pnpm_via_npx() -> str | None:
 def main() -> None:
     load_dotenv(PROJECT_ROOT / ".env")
     args = build_parser().parse_args()
-    if args.command == "gateway":
+    if args.command == "gateway" and args.gateway_action == "service":
+        from utils.gateway.service import (
+            GatewayServiceError,
+            disable_service,
+            enable_service,
+            service_status,
+        )
+
+        try:
+            if args.action == "enable":
+                message = enable_service(args.host, args.port)
+            elif args.action == "disable":
+                message = disable_service()
+            else:
+                message = service_status()
+        except GatewayServiceError as error:
+            raise SystemExit(f"Gateway service failed: {error}") from error
+        print(message)
+    elif args.command == "gateway":
         import uvicorn
 
         from utils.gateway.api import create_app
