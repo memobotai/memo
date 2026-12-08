@@ -1,43 +1,25 @@
-# Memo Desktop (Rust)
+# Memo Desktop (Tauri)
 
-A desktop application built with Rust and GPUI.
+The Rust desktop client uses Tauri for the native shell and keeps its React renderer and runtime icons in this app. The renderer was copied from `apps/desktop`; that Electron app remains intact as the visual and behavioral reference while native operations move into Rust commands.
 
-## Building
+## Prerequisites
 
-### Prerequisites
+- Rust stable and Cargo
+- Tauri v2 system dependencies for your platform: https://v2.tauri.app/start/prerequisites/
+- Tauri CLI (`cargo install tauri-cli --version '^2'`)
 
-- Rust 1.95.0 or later
-- For macOS: Xcode command line tools
-- For Linux: X11 and Wayland development libraries
-- For Windows: MSVC toolchain
+## Run
 
-### Build Instructions
+From this directory:
 
-```bash
-# Navigate to the desktop-rust directory
-cd apps/desktop-rust
-
-# Build and run
-cargo run
-
-# Release build
-cargo build --release
+```sh
+cargo tauri dev
 ```
 
-## Platform-Specific Notes
+Build a distributable bundle with:
 
-### macOS
-- Uses native window decorations (traffic light buttons) with custom titlebar overlay
-- Theme config stored in `~/Library/Application Support/memo-desktop/theme`
-- Key bindings use Command (⌘) modifier
+```sh
+cargo tauri build
+```
 
-### Linux
-- Uses native window decorations with custom titlebar overlay
-- Theme config stored in `~/.config/memo-desktop/theme`
-- Supports both X11 and Wayland
-- Key bindings support both Ctrl and Command modifiers
-
-### Windows
-- Uses native window decorations with custom titlebar overlay
-- Theme config stored in `%APPDATA%\memo-desktop\theme`
-- Key bindings support both Ctrl and Command modifiers
+The Tauri shell currently provides native window controls, local chat-history storage, and gateway startup/status. Chat streaming and the remaining Electron-backed settings, voice, and agent operations still need Rust command implementations.

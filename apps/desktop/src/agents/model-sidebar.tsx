@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckIcon, SearchIcon } from "lucide-react";
 import { useAgents } from "@/agents/agent-provider";
 import { CLI_OPTIONS, modelOptions } from "@/agents/cli-options";
+import { modelProviderRuntime, RuntimeIcon } from "@/agents/runtime-icon";
 import { useRuntimeModels } from "@/agents/runtime-models";
 import {
   threadModelKey,
@@ -142,7 +143,7 @@ export function ModelSidebar() {
   };
 
   return (
-    <aside className="h-full w-[320px] shrink-0 overflow-y-auto border-l border-border/60 bg-background/95 pt-14 backdrop-blur-xl xl:w-[380px]">
+    <aside className="fixed right-3 top-[6.5rem] bottom-3 z-[60] w-[320px] overflow-y-auto rounded-lg border border-border bg-popover shadow-xl xl:w-[380px]">
       <div className="grid gap-3 p-3">
         <p className="px-1 text-[11px] text-muted-foreground">
           Changes apply immediately to {activeAgent.name} in every conversation.
@@ -200,6 +201,10 @@ export function ModelSidebar() {
               onClick={() => void selectModel(model)}
               className="flex items-center rounded-lg px-3 py-2.5 text-left text-sm hover:bg-muted disabled:opacity-60"
             >
+              <RuntimeIcon
+                runtime={modelProviderRuntime(model, selectedRuntime)}
+                className="mr-2 size-6 rounded-md p-1"
+              />
               <span className="min-w-0 flex-1 truncate">{model}</span>
               {model === selectedModel && (
                 <CheckIcon className="size-4 text-primary" />

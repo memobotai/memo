@@ -9,6 +9,11 @@ import {
 } from "react";
 import type { CLIBackendId } from "@/agents/cli-options";
 import { syncBotSettingsFromStore } from "@/agents/bot-settings";
+import {
+  DEFAULT_MASCOT_BODY,
+  MASCOT_BODIES,
+  type MascotBodyId,
+} from "@/agents/mascot-bodies";
 
 export type AgentProfile = Readonly<{
   id: string;
@@ -25,6 +30,7 @@ export type AgentProfile = Readonly<{
   composioToolkits: readonly string[];
   computerTarget: "host" | "local_vm" | "vps";
   color: string;
+  body: MascotBodyId;
   builtIn?: boolean;
 }>;
 
@@ -50,6 +56,8 @@ type AgentContextValue = Readonly<{
     cli: CLIBackendId,
     model: string,
   ) => Promise<void>;
+  updateAgentColor: (id: string, color: string) => Promise<void>;
+  updateAgentBody: (id: string, body: MascotBodyId) => void;
 }>;
 
 const DEFAULT_AGENT: AgentProfile = {
@@ -68,6 +76,7 @@ const DEFAULT_AGENT: AgentProfile = {
   composioToolkits: [],
   computerTarget: "host",
   color: "var(--primary)",
+  body: DEFAULT_MASCOT_BODY,
   builtIn: true,
 };
 
@@ -77,6 +86,8 @@ const ACTIVE_KEY = "memo.active-agent.v1";
 const BUILTIN_COMPUTER_KEY = "memo.builtin-computer.v1";
 const BUILTIN_MODEL_KEY = "memo.builtin-model.v1";
 const BUILTIN_CLI_KEY = "memo.builtin-cli.v1";
+const BUILTIN_COLOR_KEY = "memo.builtin-color.v1";
+const BUILTIN_BODY_KEY = "memo.builtin-body.v1";
 const AgentContext = createContext<AgentContextValue | null>(null);
 
 const isAgentProfile = (value: unknown): value is AgentProfile => {
@@ -95,7 +106,8 @@ const isAgentProfile = (value: unknown): value is AgentProfile => {
     (["host", "local_vm", "vps"] as const).includes(
       record.computerTarget as "host" | "local_vm" | "vps",
     ) &&
-    typeof record.color === "string"
+    typeof record.color === "string" &&
+    typeof record.body === "string"
   );
 };
 
@@ -130,6 +142,7 @@ const migrateAgent = (value: unknown): AgentProfile | null => {
         : ["local_vm", "vps"].includes(String(record.computerTarget))
           ? record.computerTarget
           : "host",
+    body: typeof record.body === "string" ? record.body : DEFAULT_MASCOT_BODY,
   };
   return isAgentProfile(migrated) ? migrated : null;
 };
@@ -189,11 +202,22 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       ? (saved as CLIBackendId)
       : DEFAULT_AGENT.cli;
   });
+  const [builtInColor, setBuiltInColor] = useState(
+    () => window.localStorage.getItem(BUILTIN_COLOR_KEY) || DEFAULT_AGENT.color,
+  );
+  const [builtInBody, setBuiltInBody] = useState<MascotBodyId>(() => {
+    const saved = window.localStorage.getItem(BUILTIN_BODY_KEY);
+    return saved && saved in MASCOT_BODIES
+      ? (saved as MascotBodyId)
+      : DEFAULT_MASCOT_BODY;
+  });
   const builtInAgent = {
     ...DEFAULT_AGENT,
     computerTarget: builtInComputer,
     model: builtInModel,
     cli: builtInCli,
+    color: builtInColor,
+    body: builtInBody,
   };
   const activeAgent =
     agents.find((agent) => agent.id === activeId) ?? agents[0] ?? builtInAgent;
@@ -218,11 +242,18 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     void window.desktopApi.agents
       .list()
       .then(async (profiles) => {
+        const localBodies = new Map(
+          loadAgents().map((agent) => [agent.id, agent.body]),
+        );
         const loaded = profiles
           .map(migrateAgent)
           .filter(
             (agent): agent is AgentProfile => agent !== null && !agent.builtIn,
-          );
+          )
+          .map((agent) => ({
+            ...agent,
+            body: localBodies.get(agent.id) ?? agent.body,
+          }));
         const serverIds = new Set(loaded.map((agent) => agent.id));
         const missing = cached.filter((agent) => !serverIds.has(agent.id));
         const migrated = await Promise.all(
@@ -261,9 +292,10 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const createAgent = useCallback(
     async (agent: NewAgent) => {
-      const created = migrateAgent(
-        await window.desktopApi.agents.create(agent),
-      );
+      const created = migrateAgent({
+        ...agent,
+        ...(await window.desktopApi.agents.create(agent)),
+      });
       if (!created) throw new Error("The gateway returned an invalid agent.");
       persist([...agents.filter((item) => item.id !== created.id), created]);
       selectAgent(created.id);
@@ -336,6 +368,36 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     [agents, persist],
   );
 
+  const updateAgentColor = useCallback(
+    async (id: string, color: string) => {
+      if (id === DEFAULT_AGENT.id) {
+        setBuiltInColor(color);
+        window.localStorage.setItem(BUILTIN_COLOR_KEY, color);
+        return;
+      }
+      const updated = migrateAgent(
+        await window.desktopApi.agents.update(id, { color }),
+      );
+      if (!updated) throw new Error("The gateway returned an invalid agent.");
+      persist(agents.map((agent) => (agent.id === id ? updated : agent)));
+    },
+    [agents, persist],
+  );
+
+  const updateAgentBody = useCallback(
+    (id: string, body: MascotBodyId) => {
+      if (id === DEFAULT_AGENT.id) {
+        setBuiltInBody(body);
+        window.localStorage.setItem(BUILTIN_BODY_KEY, body);
+        return;
+      }
+      persist(
+        agents.map((agent) => (agent.id === id ? { ...agent, body } : agent)),
+      );
+    },
+    [agents, persist],
+  );
+
   const value = useMemo(
     () => ({
       agents,
@@ -350,6 +412,8 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentComputer,
       updateAgentModel,
       updateAgentRuntime,
+      updateAgentColor,
+      updateAgentBody,
     }),
     [
       agents,
@@ -364,6 +428,8 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentComputer,
       updateAgentModel,
       updateAgentRuntime,
+      updateAgentColor,
+      updateAgentBody,
     ],
   );
 

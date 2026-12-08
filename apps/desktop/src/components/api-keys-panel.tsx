@@ -36,7 +36,7 @@ export function ApiKeysPanel() {
   };
 
   return (
-    <section className="grid gap-4">
+    <div className="">
       <div className="rounded-xl border border-border/60 bg-muted/25 p-4">
         <div className="mb-3 flex items-start gap-3">
           <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-background">
@@ -68,6 +68,6 @@ export function ApiKeysPanel() {
       </p>
       {message && <p role="status" className="text-xs text-primary">{message}</p>}
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    </section>
+    </div>
   );
 }

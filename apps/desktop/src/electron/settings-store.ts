@@ -14,9 +14,12 @@ type DesktopSettings = {
   vpsSshUser?: string;
   vpsSshPort?: number;
   vpsSshIdentityFile?: string;
+  localVmStopAt?: number;
+  vpsStopAt?: number;
   resourceMode?: ResourceMode;
   workspacePath?: string;
   windowBounds?: WindowBounds;
+  titlebarMode?: "custom" | "native";
 };
 
 export type WindowBounds = {
@@ -69,6 +72,16 @@ export function saveWindowBounds(bounds: WindowBounds) {
   } catch {
     // Losing a bounds save only means the window reopens at its default size.
   }
+}
+
+export function loadTitlebarMode(): "custom" | "native" {
+  return readSettings().titlebarMode === "native" ? "native" : "custom";
+}
+
+export function saveTitlebarMode(mode: "custom" | "native") {
+  const settings = readSettings();
+  settings.titlebarMode = mode;
+  writeSettings(settings);
 }
 
 export function getComposioKey() {
@@ -168,6 +181,21 @@ export function setVpsSshSettings(input: {
   settings.vpsSshUser = input.user;
   settings.vpsSshPort = input.port;
   settings.vpsSshIdentityFile = input.identityFile ?? "";
+  writeSettings(settings);
+}
+
+export function getVirtualDesktopStopAt(target: "local_vm" | "vps") {
+  const value = target === "vps" ? readSettings().vpsStopAt : readSettings().localVmStopAt;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function setVirtualDesktopStopAt(
+  target: "local_vm" | "vps",
+  stopAt: number | null,
+) {
+  const settings = readSettings();
+  if (target === "vps") settings.vpsStopAt = stopAt ?? undefined;
+  else settings.localVmStopAt = stopAt ?? undefined;
   writeSettings(settings);
 }
 

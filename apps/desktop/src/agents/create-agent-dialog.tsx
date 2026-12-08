@@ -25,6 +25,8 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { DEFAULT_MASCOT_BODY, MASCOT_BODIES, type MascotBodyId } from "@/agents/mascot-bodies";
+import { MascotAvatar } from "@/agents/mascot-body";
 
 export function CreateAgentDialog({
   onboarding = false,
@@ -49,6 +51,7 @@ export function CreateAgentDialog({
     "host" | "local_vm" | "vps"
   >("host");
   const [composioToolkits, setComposioToolkits] = useState<string[]>([]);
+  const [body, setBody] = useState<MascotBodyId>(DEFAULT_MASCOT_BODY);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const runtimeModels = useRuntimeModels();
@@ -72,6 +75,7 @@ export function CreateAgentDialog({
     setComposioEnabled(false);
     setComputerTarget("host");
     setComposioToolkits([]);
+    setBody(DEFAULT_MASCOT_BODY);
     setError("");
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -110,6 +114,7 @@ export function CreateAgentDialog({
         composioUserId: "",
         composioToolkits,
         computerTarget,
+        body,
       });
       setOpen(false);
       reset();
@@ -140,12 +145,13 @@ export function CreateAgentDialog({
           render={
             <Button
               variant="ghost"
-              className="h-8 w-full justify-start gap-2 px-2.5"
+              size="icon"
+              className="h-5 w-5"
               aria-label="Create agent"
             />
           }
         >
-          <PlusIcon className="size-4" /> New agent
+          <PlusIcon className="size-3" />
         </DialogTrigger>
       )}
       <DialogContent
@@ -258,6 +264,29 @@ export function CreateAgentDialog({
                   <span className="text-xs text-muted-foreground">
                     Memo softens extreme contrast for the active theme.
                   </span>
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className="mb-2 text-xs font-medium">
+                  Avatar
+                </legend>
+                <div className="grid grid-cols-5 gap-2 sm:grid-cols-9">
+                  {Object.values(MASCOT_BODIES).map((mascotBody) => (
+                    <button
+                      key={mascotBody.id}
+                      type="button"
+                      onClick={() => setBody(mascotBody.id)}
+                      className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-xs transition-colors ${
+                        body === mascotBody.id
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border hover:bg-muted text-muted-foreground"
+                      }`}
+                      title={mascotBody.name}
+                    >
+                      <MascotAvatar body={mascotBody.id} color={color} />
+                      <span className="text-[10px]">{mascotBody.name}</span>
+                    </button>
+                  ))}
                 </div>
               </fieldset>
             </div>

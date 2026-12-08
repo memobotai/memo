@@ -11,14 +11,68 @@ import {
 } from "./gateway-process";
 import {
   getComputerSettings,
+  getVirtualDesktopStopAt,
   getVpsSshSettings,
   setComputerSettings,
+  setVirtualDesktopStopAt,
   setVpsSshSettings,
 } from "./settings-store";
 import { detectContainerEngine, runCompose } from "./container-engine";
 
 const execFileAsync = promisify(execFile);
 let vpsTunnel: ChildProcess | null = null;
+const VM_MAX_RUNTIME_MS = 480 * 60 * 1000;
+const autoStopTimers = new Map<"local_vm" | "vps", NodeJS.Timeout>();
+
+function clearAutoStop(target: "local_vm" | "vps") {
+  const timer = autoStopTimers.get(target);
+  if (timer) clearTimeout(timer);
+  autoStopTimers.delete(target);
+}
+
+async function stopVpsDesktop() {
+  const ssh = getVpsSshSettings();
+  if (!ssh.host || !ssh.user) throw new Error("VPS SSH settings are missing.");
+  const remote = "cd ~/.memo/cua-desktop && if command -v podman >/dev/null 2>&1; then podman compose down; elif docker info >/dev/null 2>&1; then docker compose down; else sudo -n docker compose down; fi";
+  await execFileAsync("ssh", [...sshArgs(ssh), `${ssh.user}@${ssh.host}`, remote], {
+    windowsHide: true,
+    timeout: 120_000,
+  });
+}
+
+function scheduleAutoStop(target: "local_vm" | "vps") {
+  clearAutoStop(target);
+  const stopAt = getVirtualDesktopStopAt(target);
+  if (stopAt === null) return;
+  const timer = setTimeout(() => {
+    autoStopTimers.delete(target);
+    if (getVirtualDesktopStopAt(target) !== stopAt) {
+      scheduleAutoStop(target);
+      return;
+    }
+    void (async () => {
+      try {
+        if (target === "local_vm") {
+          const token = getComputerSettings("local_vm").token || randomBytes(24).toString("hex");
+          await containerCompose(["down"], token);
+        } else {
+          await stopVpsDesktop();
+        }
+        setVirtualDesktopStopAt(target, null);
+      } catch (error) {
+        console.error(`Could not auto-stop ${target}:`, error);
+        setVirtualDesktopStopAt(target, Date.now() + 60_000);
+        scheduleAutoStop(target);
+      }
+    })();
+  }, Math.max(0, stopAt - Date.now()));
+  autoStopTimers.set(target, timer);
+}
+
+function armAutoStop(target: "local_vm" | "vps") {
+  setVirtualDesktopStopAt(target, Date.now() + VM_MAX_RUNTIME_MS);
+  scheduleAutoStop(target);
+}
 
 function projectRoot() {
   const candidates = [
@@ -101,6 +155,7 @@ async function provisionVps(input: { host: string; user: string; port: number; i
   startVpsTunnel(input, true);
   setVpsSshSettings(input);
   setComputerSettings({ target: "vps", endpoint: "http://127.0.0.1:3213", token });
+  armAutoStop("vps");
   await new Promise((resolve) => setTimeout(resolve, 1_000));
   await restartManagedGateway();
   return probe("http://127.0.0.1:3213", token);
@@ -193,6 +248,10 @@ async function probe(endpoint: string, token: string) {
 }
 
 export function registerVirtualDesktop() {
+  void app.whenReady().then(() => {
+    scheduleAutoStop("local_vm");
+    scheduleAutoStop("vps");
+  });
   ipcMain.handle("virtual-desktop:get", async (_event, target: "local_vm" | "vps" = "local_vm") => {
     const current = getComputerSettings(target);
     if (target === "vps" && current.token) {
@@ -202,18 +261,22 @@ export function registerVirtualDesktop() {
     const containerEngine = await detectContainerEngine().catch(
       (): null => null,
     );
+    const probeResult = current.token
+      ? await probe(current.endpoint, current.token)
+      : {
+          reachable: false,
+          latencyMs: null,
+          message: "Not connected.",
+        };
+    if (probeResult.reachable && getVirtualDesktopStopAt(target) === null) {
+      armAutoStop(target);
+    }
     return {
       endpoint: current.endpoint,
       hasToken: Boolean(current.token),
       containerEngine,
       ...(target === "vps" ? getVpsSshSettings() : {}),
-      ...(current.token
-        ? await probe(current.endpoint, current.token)
-        : {
-            reachable: false,
-            latencyMs: null,
-            message: "Not connected.",
-          }),
+      ...probeResult,
     };
   });
   ipcMain.handle(
@@ -232,12 +295,13 @@ export function registerVirtualDesktop() {
   ipcMain.handle("virtual-desktop:vps-setup", async (_event, input: unknown) => {
     if (!input || typeof input !== "object") throw new Error("Enter VPS SSH settings.");
     const value = input as Record<string, unknown>;
-    return provisionVps({
+    const result = await provisionVps({
       host: String(value.host ?? "").trim(),
       user: String(value.user ?? "").trim(),
       port: Number(value.port ?? 22),
       identityFile: String(value.identityFile ?? "").trim() || undefined,
     });
+    return result;
   });
   ipcMain.handle("virtual-desktop:start", async () => {
     const current = getComputerSettings("local_vm");
@@ -251,16 +315,25 @@ export function registerVirtualDesktop() {
       ["up", "-d", "--build"],
       token,
     );
+    armAutoStop("local_vm");
     await restartManagedGateway();
     return {
       ...(await probe("http://127.0.0.1:3211", token)),
       containerEngine,
     };
   });
-  ipcMain.handle("virtual-desktop:stop", async () => {
+  ipcMain.handle("virtual-desktop:stop", async (_event, target: "local_vm" | "vps" = "local_vm") => {
+    if (target === "vps") {
+      await stopVpsDesktop();
+      setVirtualDesktopStopAt("vps", null);
+      clearAutoStop("vps");
+      return { stopped: true, containerEngine: "docker" as const };
+    }
     const token =
       getComputerSettings("local_vm").token || randomBytes(24).toString("hex");
     const { engine: containerEngine } = await containerCompose(["down"], token);
+    setVirtualDesktopStopAt("local_vm", null);
+    clearAutoStop("local_vm");
     return { stopped: true, containerEngine };
   });
   ipcMain.handle("virtual-desktop:open", async (_event, target: "local_vm" | "vps" = "local_vm") => {

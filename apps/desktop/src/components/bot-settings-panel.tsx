@@ -9,11 +9,18 @@ import {
   type BotTool,
 } from "@/agents/bot-settings";
 import { Input } from "@/components/ui/input";
+import { ContextMenu } from "@/components/ui/context-menu";
 import { isActiveComposioStatus } from "@/agents/composio-status";
+import { agentColorHex } from "@/agents/agent-color";
+import { MASCOT_BODIES, type MascotBodyId } from "@/agents/mascot-bodies";
+import { MascotAvatar } from "@/agents/mascot-body";
 
-export function BotSettingsPanel() {
-  const { agents, activeAgent, selectAgent } = useAgents();
-  const settings = useBotSettings(activeAgent.id, activeAgent.name);
+export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {
+  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody } =
+    useAgents();
+  const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
+  const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
+  const settings = useBotSettings(editingAgent.id, editingAgent.name);
   const [connectedApps, setConnectedApps] = useState<string[]>([]);
   const [connectionError, setConnectionError] = useState("");
   const profiles = [activeAgent, ...agents].filter(
@@ -21,7 +28,7 @@ export function BotSettingsPanel() {
       values.findIndex((item) => item.id === agent.id) === index,
   );
   const update = (changes: Partial<typeof settings>) =>
-    saveBotSettings(activeAgent.id, { ...settings, ...changes });
+    saveBotSettings(editingAgent.id, { ...settings, ...changes });
   const toggleTool = (tool: BotTool, enabled: boolean) =>
     update({
       allowedTools: enabled
@@ -71,43 +78,75 @@ export function BotSettingsPanel() {
   }, []);
 
   return (
-    <section className="grid gap-4">
-      <div className="grid gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
-          Bots
-        </span>
+    <div className="grid gap-4">
+      {!hideProfileList && (
+        <div className="grid gap-2">
+          <span className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+            Bots
+          </span>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {profiles.map((agent) => {
             const bot = getBotSettings(agent.id, agent.name);
             return (
-              <button
+              <ContextMenu
                 key={agent.id}
-                type="button"
-                onClick={() => selectAgent(agent.id)}
-                className={`border p-2 text-left text-xs ${agent.id === activeAgent.id ? "border-primary bg-primary/10" : "border-border hover:bg-muted"}`}
+                items={[
+                  {
+                    label: "Edit settings",
+                    onClick: () => {
+                      setSelectedBotAgentId(agent.id);
+                      selectAgent(agent.id);
+                    },
+                  },
+                  {
+                    label: "Duplicate",
+                    onClick: () => {
+                      // Duplicate logic would go here
+                      console.log("Duplicate bot:", agent.id);
+                    },
+                  },
+                  {
+                    label: "Delete",
+                    onClick: () => {
+                      // Delete logic would go here
+                      console.log("Delete bot:", agent.id);
+                    },
+                    destructive: true,
+                  },
+                ]}
               >
-                <span className="block truncate text-foreground">
-                  {bot.name}
-                </span>
-                <span
-                  className={
-                    bot.enabled ? "text-primary" : "text-muted-foreground"
-                  }
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBotAgentId(agent.id);
+                    selectAgent(agent.id);
+                  }}
+                  className={`border p-2 text-left text-xs ${editingAgent.id === agent.id ? "border-primary bg-primary/10" : "border-border hover:bg-muted"}`}
                 >
-                  {bot.enabled ? "Enabled" : "Disabled"} · /{bot.command}
-                </span>
-              </button>
+                  <span className="block truncate text-foreground">
+                    {bot.name}
+                  </span>
+                  <span
+                    className={
+                      bot.enabled ? "text-primary" : "text-muted-foreground"
+                    }
+                  >
+                    {bot.enabled ? "Enabled" : "Disabled"} · /{bot.command}
+                  </span>
+                </button>
+              </ContextMenu>
             );
           })}
         </div>
-      </div>
+        </div>
+      )}
 
       <div className="flex items-start gap-3 rounded-md border border-border bg-card p-4">
         <BotIcon className="mt-0.5 size-5 text-primary" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h3 className="text-sm font-semibold">{activeAgent.name} bot</h3>
+              <h3 className="text-sm font-semibold">{editingAgent.name} bot</h3>
               <p className="text-xs text-muted-foreground">
                 Apply persistent bot behavior to every conversation with this
                 agent.
@@ -139,6 +178,54 @@ export function BotSettingsPanel() {
           CLI: /bot &quot;{settings.name || "name"}&quot;
         </span>
       </label>
+
+      <div className="grid gap-1.5 text-xs font-medium">
+        <span className="text-muted-foreground">Bot avatar</span>
+        <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
+          {Object.values(MASCOT_BODIES).map((body) => (
+            <button
+              key={body.id}
+              type="button"
+              onClick={() => {
+                update({ body: body.id });
+                updateAgentBody(editingAgent.id, body.id);
+              }}
+              className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-xs transition-colors ${
+                editingAgent.body === body.id
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border hover:bg-muted text-muted-foreground"
+              }`}
+              title={body.name}
+            >
+              <MascotAvatar body={body.id} color={editingAgent.color} />
+              <span className="text-[10px]">{body.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-3 pt-1 font-normal">
+          <input
+            type="color"
+            aria-label="Shape color"
+            value={agentColorHex(editingAgent.color)}
+            onChange={(event) =>
+              void updateAgentColor(editingAgent.id, event.target.value)
+            }
+            className="h-8 w-12 cursor-pointer rounded-md border border-input bg-background p-1"
+          />
+          <span className="text-[11px] text-muted-foreground">
+            Shape color
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              void updateAgentColor(editingAgent.id, "var(--primary)")
+            }
+            className="ml-auto text-[10px] text-muted-foreground underline-offset-2 hover:underline"
+          >
+            Use theme
+          </button>
+        </div>
+      </div>
 
       <fieldset className="grid gap-2 border border-border p-3">
         <legend className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
@@ -193,7 +280,7 @@ export function BotSettingsPanel() {
           <label key={value} className="flex cursor-pointer items-start gap-3">
             <input
               type="radio"
-              name={`permission-mode-${activeAgent.id}`}
+              name={`permission-mode-${editingAgent.id}`}
               checked={settings.permissionMode === value}
               onChange={() => update({ permissionMode: value })}
               className="mt-0.5 size-4 accent-primary"
@@ -314,9 +401,9 @@ export function BotSettingsPanel() {
 
       <p className="border-l-2 border-primary pl-3 font-mono text-xs text-muted-foreground">
         {settings.enabled
-          ? `ACTIVE ${settings.name || "bot"} /${settings.command || "bot"} · runs with ${activeAgent.cli} · ${activeAgent.model}`
+          ? `ACTIVE ${settings.name || "bot"} /${settings.command || "bot"} · runs with ${editingAgent.cli} · ${editingAgent.model}`
           : "INACTIVE · enable bot mode to add these instructions to each run"}
       </p>
-    </section>
+    </div>
   );
 }

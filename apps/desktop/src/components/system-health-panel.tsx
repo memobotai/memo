@@ -68,7 +68,7 @@ export function SystemHealthPanel() {
     }
   };
   return (
-    <section
+    <div
       className="grid gap-3 rounded-xl bg-muted/35 p-3"
       aria-labelledby="system-health-title"
     >
@@ -141,6 +141,6 @@ export function SystemHealthPanel() {
           {error}
         </p>
       )}
-    </section>
+    </div>
   );
 }

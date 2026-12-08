@@ -1,55 +1,169 @@
-import { useState } from "react";
-import { SearchIcon } from "lucide-react";
+import { useState, useEffect, createContext, useContext, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { SearchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarHeader,
 } from "@/components/ui/sidebar";
 import { AgentSidebarSection } from "@/agents/agent-sidebar-section";
 import { SettingsDialog } from "@/components/settings-dialog";
+import { Button } from "@/components/ui/button";
+
+const DEFAULT_SIDEBAR_WIDTH = 192;
+const MIN_SIDEBAR_WIDTH = 160;
+const MAX_SIDEBAR_WIDTH = 400;
+const COLLAPSED_WIDTH = 48;
+
+type SidebarChrome = {
+  width: number;
+  collapsed: boolean;
+  toggleCollapsed: () => void;
+  onResizePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+};
+
+const SidebarChromeContext = createContext<SidebarChrome | null>(null);
+
+export function useSidebarWidth() {
+  return useContext(SidebarChromeContext)?.width ?? DEFAULT_SIDEBAR_WIDTH;
+}
+
+export function useSidebarCollapsed() {
+  return useContext(SidebarChromeContext)?.collapsed ?? false;
+}
+
+function clampSidebarWidth(width: number) {
+  return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, width));
+}
+
+export function SidebarChromeProvider({ children }: { children: ReactNode }) {
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = localStorage.getItem("memo-sidebar-width");
+    const parsed = saved ? Number(saved) : DEFAULT_SIDEBAR_WIDTH;
+    return Number.isFinite(parsed) ? clampSidebarWidth(parsed) : DEFAULT_SIDEBAR_WIDTH;
+  });
+  const [isCollapsed, setIsCollapsed] = useState(() => {
+    return localStorage.getItem("memo-sidebar-collapsed") === "true";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("memo-sidebar-width", String(sidebarWidth));
+  }, [sidebarWidth]);
+
+  useEffect(() => {
+    localStorage.setItem("memo-sidebar-collapsed", String(isCollapsed));
+  }, [isCollapsed]);
+
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (moveEvent: PointerEvent) => {
+      setSidebarWidth(clampSidebarWidth(moveEvent.clientX));
+    };
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
+
+  const effectiveWidth = isCollapsed ? COLLAPSED_WIDTH : sidebarWidth;
+
+  return (
+    <SidebarChromeContext.Provider
+      value={{
+        width: effectiveWidth,
+        collapsed: isCollapsed,
+        toggleCollapsed: () => setIsCollapsed((collapsed) => !collapsed),
+        onResizePointerDown,
+      }}
+    >
+      {children}
+    </SidebarChromeContext.Provider>
+  );
+}
 
 export function AppSidebar() {
   const [search, setSearch] = useState("");
+  const { width, collapsed, toggleCollapsed, onResizePointerDown } = useContext(SidebarChromeContext) ?? {
+    width: DEFAULT_SIDEBAR_WIDTH,
+    collapsed: false,
+    toggleCollapsed: () => {},
+    onResizePointerDown: () => {},
+  };
   const isMac = window.desktopApi.platform === "darwin";
 
   return (
-    <Sidebar
-      collapsible="none"
-      className="liquid-panel drag fixed inset-y-0 left-0 z-[60] [&_a]:no-drag [&_button]:no-drag [&_input]:no-drag [&_textarea]:no-drag"
-    >
-      <SidebarHeader
-        className={`gap-3 px-3 pb-2 ${isMac ? "pt-12" : "pt-4"}`}
-      >
-        <div className="flex items-center gap-2.5 px-1">
-          <span
-            aria-hidden="true"
-            className="flex size-7 items-center justify-center rounded-md bg-brand font-sans text-[11px] leading-none font-bold tracking-tight text-brand-foreground shadow-sm select-none"
+    <>
+          <Sidebar
+            collapsible="none"
+            style={{ width, "--sidebar-width": `${width}px` } as CSSProperties}
+            className="liquid-panel drag fixed inset-y-0 left-0 z-[80] border-r border-sidebar !shadow-none [&_a]:no-drag [&_button]:no-drag [&_input]:no-drag [&_textarea]:no-drag"
           >
-            :P
-          </span>
-          <span className="font-display text-lg leading-none font-medium tracking-tight text-foreground">
-            Memo
-          </span>
-        </div>
-        <label className="no-drag flex h-9 items-center gap-2 rounded-md border border-sidebar-border bg-background/35 px-3 text-muted-foreground focus-within:border-brand/45">
-          <SearchIcon className="size-3.5 shrink-0" />
-          <input
-            type="search"
-            aria-label="Search agents"
-            placeholder="Search agents…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
-          />
-        </label>
-      </SidebarHeader>
-      <SidebarContent className="min-h-0 overflow-y-auto">
-        <AgentSidebarSection search={search} />
-      </SidebarContent>
-      <SidebarFooter className="no-drag px-2 pb-2">
-        <SettingsDialog />
-      </SidebarFooter>
-    </Sidebar>
+            <SidebarHeader
+              className={`gap-3 px-3 pb-2 ${isMac ? "pt-12" : "pt-4"}`}
+            >
+              <div className="flex items-center gap-2">
+                {!collapsed ? (
+                  <span className="font-display text-lg leading-none font-medium tracking-tight text-foreground">
+                    Home
+                  </span>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="ml-auto h-6 w-6"
+                  onClick={toggleCollapsed}
+                  aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                >
+                  {collapsed ? <PanelLeftOpenIcon className="size-4" /> : <PanelLeftCloseIcon className="size-4" />}
+                </Button>
+              </div>
+              {!collapsed && (
+                <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-sidebar-border bg-background/35 px-2 text-muted-foreground focus-within:border-brand/45">
+                  <SearchIcon className="size-3.5 shrink-0" />
+                  <input type="search" aria-label="Search agents" placeholder="Find an agent" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
+                </label>
+              )}
+            </SidebarHeader>
+            {!collapsed && (
+              <SidebarContent className="min-h-0 flex-1 overflow-y-auto">
+                <AgentSidebarSection search={search} />
+              </SidebarContent>
+            )}
+            <div className="no-drag mt-auto px-2 pb-2">
+              {!collapsed && (
+                <>
+                  <SettingsDialog label="Connections" initialSection="apps" icon="apps"/>
+                  <SettingsDialog />
+                </>
+              )}
+            </div>
+          </Sidebar>
+          {!collapsed && (
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize sidebar"
+              onPointerDown={onResizePointerDown}
+              className="no-drag group fixed top-0 bottom-0 z-[120] w-2 cursor-col-resize touch-none"
+              style={{ left: width } as CSSProperties}
+            >
+              <div className="absolute inset-y-0 left-0 w-px bg-primary/50 opacity-0 transition-opacity group-hover:opacity-100 group-active:opacity-100" />
+            </div>
+          )}
+    </>
   );
 }

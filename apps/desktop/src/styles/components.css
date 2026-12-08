@@ -1,0 +1,193 @@
+@utility drag {
+  -webkit-app-region: drag;
+}
+
+@utility no-drag {
+  -webkit-app-region: no-drag;
+}
+
+@layer components {
+  .liquid-panel { background: var(--sidebar); box-shadow: none; }
+  .liquid-titlebar { background: var(--card); box-shadow: none; }
+  .liquid-dialog { background: var(--popover); box-shadow: var(--shadow-2xl); }
+  [data-slot="aui_composer-shell"] { background: var(--card); box-shadow: none; }
+
+  [data-slot="aui_assistant-message-content"],
+  .aui-user-message-content,
+  .agent-title-pill,
+  [data-slot="aui_thread-list-item"] {
+    border-radius: var(--radius);
+  }
+
+  [data-slot="sidebar-group-label"] {
+    font-family: var(--font-sans);
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  [data-slot="dialog-title"] {
+    font-family: var(--font-display);
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  [data-slot="sidebar-menu-button"]:hover {
+    background: color-mix(
+      in oklab,
+      var(--sidebar-accent) 92%,
+      var(--primary) 5%
+    );
+    box-shadow: inset 0 1px 0 color-mix(in oklab, white 10%, transparent);
+  }
+
+  [data-slot="sidebar-menu-button"][data-active] {
+    background: color-mix(
+      in oklab,
+      var(--sidebar-accent) 88%,
+      var(--brand) 9%
+    );
+    box-shadow:
+      inset 2px 0 0 var(--brand),
+      inset 0 1px 0 color-mix(in oklab, white 10%, transparent);
+  }
+
+  [data-slot="aui_thread-list-item"][data-active] {
+    background: var(--sidebar-accent);
+    color: var(--sidebar-accent-foreground);
+  }
+
+  [data-slot="aui_thread-list-group-label"] {
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+
+  [data-slot="aui_composer-shell"] {
+    box-shadow: var(--memo-composer-elevation);
+  }
+
+  [data-slot="aui_composer-shell"]:focus-within {
+    box-shadow:
+      0 0 0 1px color-mix(in oklab, var(--brand) 45%, transparent),
+      var(--shadow-lg);
+  }
+
+  .aui-composer-send {
+    background: var(--brand);
+    color: var(--brand-foreground);
+  }
+
+  .aui-composer-send:hover {
+    background: color-mix(in oklab, var(--brand) 88%, var(--foreground));
+  }
+
+  .aui-markdown a,
+  [data-slot="aui_assistant-message-content"] a {
+    color: var(--brand);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-thickness: 1px;
+  }
+
+  .memo-starter {
+    transition:
+      color 160ms ease,
+      background-color 160ms ease,
+      border-color 160ms ease,
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .memo-starter:hover {
+    border-color: color-mix(in oklab, var(--brand) 45%, var(--border));
+    transform: translateY(-1px);
+  }
+
+  .memo-welcome {
+    animation: memo-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .memo-starters .memo-starter {
+    animation: memo-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .memo-starters .memo-starter:nth-child(2) {
+    animation-delay: 40ms;
+  }
+
+  .memo-starters .memo-starter:nth-child(3) {
+    animation-delay: 80ms;
+  }
+
+  .memo-starters .memo-starter:nth-child(4) {
+    animation-delay: 120ms;
+  }
+
+  .memo-starters .memo-starter:nth-child(n + 5) {
+    animation-delay: 160ms;
+  }
+
+  @keyframes memo-rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .aui-thread-welcome-suggestion {
+    min-height: 2.5rem;
+    border-radius: var(--radius);
+  }
+
+  .memo-starter,
+  [data-slot="aui_composer-shell"],
+  .agent-title-pill {
+    border-radius: var(--radius);
+  }
+
+  [data-slot="aui_user-message-root"] > div:first-child {
+    border-radius: var(--radius);
+  }
+
+  .chat-scrollbar {
+    --chat-scrollbar-track: var(--background);
+    --chat-scrollbar-thumb: color-mix(
+      in oklab,
+      var(--muted-foreground) 45%,
+      transparent
+    );
+  }
+
+  .chat-scrollbar::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .chat-scrollbar::-webkit-scrollbar-track {
+    background: var(--chat-scrollbar-track);
+  }
+
+  .chat-scrollbar::-webkit-scrollbar-thumb {
+    min-height: 44px;
+    background: var(--chat-scrollbar-thumb);
+    background-clip: content-box;
+    border: 3px solid transparent;
+  }
+
+  .chat-scrollbar::-webkit-scrollbar-thumb:hover {
+    background: var(--brand);
+    background-clip: content-box;
+  }
+
+  .chat-scrollbar::-webkit-scrollbar-thumb:active {
+    background: var(--accent);
+    background-clip: content-box;
+  }
+
+  .chat-scrollbar::-webkit-scrollbar-button,
+  .chat-scrollbar::-webkit-scrollbar-corner {
+    display: none;
+  }
+}
+

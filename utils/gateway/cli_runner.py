@@ -21,7 +21,11 @@ from utils.gateway.cli_backends import CLI_BACKENDS, executable_search_path
 from utils.gateway.sdk import SDKResponseStream
 from utils.model_sdk import _responses_input_to_messages
 
-RUNNER_BACKENDS = {"opencode"}
+RUNNER_BACKENDS = {"opencode", "hermes"}
+
+# CLI backends whose model ids are bare names served by a direct provider
+# endpoint; the gateway prefixes them so ProviderTransport can route.
+CLI_PROVIDER_PREFIXES = {"ollama": "ollama", "lmstudio": "lmstudio"}
 
 DEFAULT_TIMEOUT_S = 300
 
@@ -62,7 +66,16 @@ def _opencode_args(model: str | None, prompt: str) -> list[str]:
     return args
 
 
-_COMMANDS = {"opencode": _opencode_args}
+def _hermes_args(model: str | None, prompt: str) -> list[str]:
+    # `chat --format stream-json` emits JSONL: text deltas, tool events, and a
+    # terminal `result` envelope. "default" means the CLI's configured model.
+    args = ["chat", "-q", prompt, "--oneshot", "--format", "stream-json"]
+    if model and model != "default":
+        args += ["--model", model]
+    return args
+
+
+_COMMANDS = {"opencode": _opencode_args, "hermes": _hermes_args}
 
 
 async def _read_stderr(proc: asyncio.subprocess.Process) -> str:
@@ -170,6 +183,18 @@ class CLISDK:
         stderr_task = asyncio.create_task(_read_stderr(proc))
         return SDKResponseStream(self._events(proc, stderr_task, timeout))
 
+    def _text_delta(self, event: dict[str, Any]) -> str | None:
+        if self.backend_id == "hermes":
+            if event.get("type") != "text":
+                return None
+            delta = event.get("text")
+        else:
+            if event.get("type") != "text":
+                return None
+            part = event.get("part")
+            delta = part.get("text") if isinstance(part, dict) else None
+        return delta if isinstance(delta, str) and delta else None
+
     async def _events(
         self,
         proc: asyncio.subprocess.Process,
@@ -179,9 +204,10 @@ class CLISDK:
         response_id = f"resp_{uuid.uuid4().hex}"
         text_parts: list[str] = []
         saw_json = False
+        result_event: dict[str, Any] | None = None
 
         async def drain() -> AsyncIterator[dict[str, Any]]:
-            nonlocal saw_json
+            nonlocal saw_json, result_event
             assert proc.stdout is not None
             while True:
                 raw = await proc.stdout.readline()
@@ -197,15 +223,19 @@ class CLISDK:
                 if not isinstance(event, dict):
                     continue
                 saw_json = True
-                part = event.get("part")
-                if event.get("type") == "text" and isinstance(part, dict):
-                    delta = part.get("text")
-                    if isinstance(delta, str) and delta:
-                        text_parts.append(delta)
-                        yield {
-                            "type": "response.output_text.delta",
-                            "delta": delta,
-                        }
+                if (
+                    self.backend_id == "hermes"
+                    and event.get("type") == "result"
+                    and isinstance(event.get("exit_code"), int)
+                ):
+                    result_event = event
+                delta = self._text_delta(event)
+                if delta is not None:
+                    text_parts.append(delta)
+                    yield {
+                        "type": "response.output_text.delta",
+                        "delta": delta,
+                    }
 
         try:
             async with asyncio.timeout(timeout):
@@ -227,12 +257,37 @@ class CLISDK:
         if proc.returncode != 0:
             detail = stderr.strip()[-500:] or f"exit code {proc.returncode}"
             raise RuntimeError(f"{self.backend_id} failed: {detail}")
+        if result_event is not None and result_event.get("exit_code") not in (0, None):
+            detail = (
+                result_event.get("error")
+                or result_event.get("text")
+                or stderr.strip()[-300:]
+                or f"exit code {result_event['exit_code']}"
+            )
+            raise RuntimeError(f"{self.backend_id} failed: {detail}")
 
         text = "".join(text_parts)
+        if not text.strip() and isinstance(result_event, dict):
+            # stream-json `text` events are deltas; the result envelope carries
+            # the whole reply when deltas were not emitted (e.g. replay_gap).
+            fallback = result_event.get("text")
+            if isinstance(fallback, str) and fallback.strip():
+                text = fallback
         if not text.strip() and not saw_json:
             raise RuntimeError(
                 f"{self.backend_id} produced no output. {stderr.strip()[-300:]}"
             )
+
+        usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+        if isinstance(result_event, dict) and isinstance(
+            result_event.get("tokens"), dict
+        ):
+            tokens = result_event["tokens"]
+            usage = {
+                "input_tokens": tokens.get("input", 0) or 0,
+                "output_tokens": tokens.get("output", 0) or 0,
+                "total_tokens": tokens.get("total", 0) or 0,
+            }
 
         response = {
             "id": response_id,
@@ -254,7 +309,7 @@ class CLISDK:
                 }
             ],
             "output_text": text,
-            "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+            "usage": usage,
         }
         yield {"type": "response.completed", "response": response}
 

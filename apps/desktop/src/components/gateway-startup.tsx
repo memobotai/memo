@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { AlertCircleIcon, LoaderCircleIcon, SparklesIcon } from "lucide-react";
+import { AlertCircleIcon, LoaderCircleIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ScrambleText } from "@/components/scramble-text";
 
 type StartupState = { state: "connecting" | "online" | "error"; message?: string };
 
@@ -51,15 +52,26 @@ export function GatewayStartup({ children }: { children: ReactNode }) {
       <header className="drag h-14 shrink-0" aria-label="Memo window" />
       <main className="flex flex-1 items-center justify-center px-8 pb-14">
         <section className="grid max-w-md justify-items-center gap-5 text-center" aria-live="polite" aria-busy={!failed}>
-          <span className="flex size-16 items-center justify-center rounded-2xl bg-primary/12 text-primary"><SparklesIcon className="size-8" /></span>
           <div className="grid gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">{failed ? "Memo couldn’t start" : "Starting Memo"}</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">
+              {failed ? "Memo couldn’t start" : <ScrambleText text="Connecting" />}
+            </h1>
             <p className="text-sm leading-relaxed text-muted-foreground">{failed ? status.message ?? "The local gateway could not start. Try again." : "Getting your local assistant ready…"}</p>
           </div>
-          {failed ? <>
-            <AlertCircleIcon className="size-5 text-destructive" />
-            <Button onClick={() => { setStatus({ state: "connecting" }); setAttempt((value) => value + 1); }}>Try again</Button>
-          </> : <LoaderCircleIcon className="size-5 animate-spin text-primary motion-reduce:animate-none" aria-label="Loading" />}
+          {failed ? (
+            <>
+              <AlertCircleIcon className="size-5 text-destructive" />
+              <Button onClick={() => { setStatus({ state: "connecting" }); setAttempt((value) => value + 1); }}>Try again</Button>
+            </>
+          ) : (
+            <span className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircleIcon
+                className="size-5 animate-spin text-primary motion-reduce:animate-none"
+                aria-hidden="true"
+              />
+              <ScrambleText text="Loading" className="font-mono" />
+            </span>
+          )}
           <p className="text-xs text-muted-foreground">{failed ? "You can close and reopen Memo if the problem continues." : "The first launch can take a little longer."}</p>
         </section>
       </main>

@@ -58,7 +58,7 @@ export function VirtualDesktopPanel({ target = "local_vm" }: Readonly<{ target?:
 
   const connected = Boolean(status?.reachable);
   return (
-    <section
+    <div
       className="grid gap-3 rounded-xl bg-muted/35 p-3"
       aria-labelledby="virtual-desktop-title"
     >
@@ -69,8 +69,8 @@ export function VirtualDesktopPanel({ target = "local_vm" }: Readonly<{ target?:
           </p>
           <p className="text-xs text-muted-foreground">
             {local
-              ? "Run the packaged desktop locally with Podman or Docker."
-              : "Connect agents to a separately hosted remote desktop."}
+              ? "Run the packaged desktop locally with Podman or Docker. It stops automatically after 480 minutes."
+              : "Connect agents to a separately hosted remote desktop. It stops automatically after 480 minutes."}
           </p>
         </div>
         {connected ? (
@@ -165,17 +165,17 @@ export function VirtualDesktopPanel({ target = "local_vm" }: Readonly<{ target?:
           >
             View <ExternalLinkIcon className="size-3.5" />
           </Button>
-          {local && <Button
+          <Button
             type="button"
             size="sm"
             variant="ghost"
             disabled={Boolean(busy)}
             onClick={() =>
-              void run("stop", () => window.desktopApi.virtualDesktop.stop())
+              void run("stop", () => window.desktopApi.virtualDesktop.stop(target))
             }
           >
-            Stop local
-          </Button>}
+            Stop {local ? "local VM" : "VPS desktop"}
+          </Button>
         </div>
       </div>
 
@@ -184,6 +184,6 @@ export function VirtualDesktopPanel({ target = "local_vm" }: Readonly<{ target?:
           {error}
         </p>
       )}
-    </section>
+    </div>
   );
 }

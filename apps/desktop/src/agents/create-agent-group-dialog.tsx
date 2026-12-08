@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { UsersIcon } from "lucide-react";
+import { PlusIcon } from "lucide-react";
 import { useAgents } from "@/agents/agent-provider";
 import { useAgentGroups } from "@/agents/agent-groups";
 import { Button } from "@/components/ui/button";
@@ -39,8 +39,8 @@ export function CreateAgentGroupDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="ghost" className="h-8 w-full justify-start gap-2 px-2.5 text-xs" />}>
-        <UsersIcon className="size-4" /> New group
+      <DialogTrigger render={<Button variant="ghost" size="icon" className="h-5 w-5" aria-label="Create group" />}>
+        <PlusIcon className="size-3" />
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

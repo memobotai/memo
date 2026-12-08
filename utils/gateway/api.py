@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import tempfile
 import time
 import uuid
@@ -21,6 +22,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool
 
 from utils.codex_auth import CodexAuth
+from utils.provider_transport import PROVIDERS
 from utils.bots import (
     bot_prompt as store_bot_prompt,
     bot_slug as store_bot_slug,
@@ -32,6 +34,7 @@ from utils.tools.computer import ComputerSandboxTool
 from utils.tools.computer_turn import agent_tool_events
 from utils.tools.permissions import PermissionBroker
 from utils.tools.openai_speech import OpenAI_STT, OpenAI_TTS
+from utils.tools.stt import STT as LocalWhisperSTT
 
 from .access_log import QuietPathAccessLogFilter
 from .agents import AgentStore
@@ -47,6 +50,10 @@ from .composio_turn import composio_tool_turn
 from .router import ModelRouter
 from .sdk import ModelSDK
 from .settings import GatewaySettings
+
+# Model ids already qualified for a direct provider (`openrouter/...`,
+# `chatgpt/...`) bypass CLI-backend prefixing.
+_MODEL_PROVIDER_PREFIXES = set(PROVIDERS) | {"chatgpt"}
 
 
 def _composio_scope(payload: object) -> tuple[str, list[str]]:
@@ -212,6 +219,8 @@ def create_app(
         if route.reasoning_effort and "reasoning" not in routed_payload:
             routed_payload["reasoning"] = {"effort": route.reasoning_effort}
 
+        from .cli_runner import CLI_PROVIDER_PREFIXES, RUNNER_BACKENDS
+
         agent = payload.get("memo_agent")
         primary_model = route.model
         cli_backend: str | None = None
@@ -220,16 +229,24 @@ def create_app(
             cli_backend = agent.get("cli") if isinstance(agent.get("cli"), str) else None
             if isinstance(requested, str) and requested.strip():
                 requested = requested.strip()
-                if "/" in requested:
+                prefix = re.split(r"[/:]", requested, maxsplit=1)[0].lower()
+                if cli_backend in RUNNER_BACKENDS:
+                    # Runner CLIs take their own model ids verbatim.
+                    primary_model = requested
+                elif prefix in _MODEL_PROVIDER_PREFIXES:
                     primary_model = requested
                 elif cli_backend == "codex":
                     primary_model = f"chatgpt/{requested}"
+                elif cli_backend in CLI_PROVIDER_PREFIXES:
+                    primary_model = (
+                        f"{CLI_PROVIDER_PREFIXES[cli_backend]}/{requested}"
+                    )
                 else:
                     primary_model = requested
 
         assert route.model is not None
         try:
-            from .cli_runner import RUNNER_BACKENDS, CLISDK
+            from .cli_runner import CLISDK
 
             if cli_backend in RUNNER_BACKENDS:
                 sdk = CLISDK(cli_backend, primary_model, agent=agent)
@@ -595,7 +612,11 @@ def create_app(
                 raise HTTPException(status_code=400, detail="Audio file is empty.")
 
             if speech_to_text is None:
-                speech_to_text = OpenAI_STT(model=model)
+                speech_to_text = (
+                    OpenAI_STT(model=model)
+                    if os.environ.get("VERCEL_GATEWAY_API_KEY")
+                    else LocalWhisperSTT()
+                )
             result = await run_in_threadpool(speech_to_text.transcribe, path)
             return {
                 "text": result["transcript"],
@@ -618,7 +639,11 @@ def create_app(
         nonlocal speech_to_text
         cancel_speech_release()
         if speech_to_text is None:
-            speech_to_text = OpenAI_STT(model="whisper-1")
+            speech_to_text = (
+                OpenAI_STT(model="whisper-1")
+                if os.environ.get("VERCEL_GATEWAY_API_KEY")
+                else LocalWhisperSTT()
+            )
         prepare = getattr(speech_to_text, "prepare", None)
         if not callable(prepare):
             return {"ready": True}

@@ -157,7 +157,7 @@ const ThreadRoot: FC = () => {
 
           <ThreadPrimitive.ViewportFooter
             className={cn(
-              "aui-thread-viewport-footer relative flex flex-col gap-4 overflow-visible pb-4 md:pb-6",
+              "aui-thread-viewport-footer relative flex flex-col gap-4 overflow-visible pb-8 md:pb-10",
               "sticky bottom-0 mt-auto rounded-t-(--composer-radius)",
             )}
           >
@@ -533,7 +533,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="w-fit max-w-[78%] rounded-lg bg-muted px-4 py-2.5 text-foreground leading-relaxed wrap-break-word"
+        className="w-full max-w-full px-4 py-1 text-foreground leading-relaxed wrap-break-word"
       >
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType<
@@ -697,7 +697,7 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 w-fit max-w-full justify-self-end">
-        <div className="aui-user-message-content peer rounded-lg border border-brand/15 bg-brand/10 px-4 py-2.5 text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer rounded-lg border border-border/60 bg-muted px-4 py-2.5 text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
           <MessagePrimitive.Parts />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">

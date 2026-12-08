@@ -13,7 +13,7 @@ import { stopAllDesktopControlIndicators } from "./desktop-control-indicator";
 import { registerWorkspace } from "./workspace";
 import { registerSourceUpdater } from "./source-updater";
 import { registerBotStore } from "./bot-store";
-import { loadWindowBounds, saveWindowBounds, type WindowBounds } from "./settings-store";
+import { loadTitlebarMode, loadWindowBounds, saveTitlebarMode, saveWindowBounds, type WindowBounds } from "./settings-store";
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
@@ -58,6 +58,13 @@ ipcMain.on("window:toggle-maximize", (event) => {
 ipcMain.on("window:close", (event) =>
   BrowserWindow.fromWebContents(event.sender)?.hide(),
 );
+ipcMain.handle("window:titlebar-mode", () => loadTitlebarMode());
+ipcMain.handle("window:set-titlebar-mode", (_event, mode: "custom" | "native") => {
+  if (mode !== "custom" && mode !== "native") throw new Error("Invalid titlebar mode");
+  saveTitlebarMode(mode);
+  app.relaunch();
+  app.exit(0);
+});
 
 // Register env:get handler before window creation
 ipcMain.handle("env:get", (event, name: string) => {
@@ -109,8 +116,10 @@ const createWindow = () => {
       : {}),
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    frame: process.platform === "darwin",
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
+    frame: loadTitlebarMode() === "native",
+    ...(loadTitlebarMode() === "custom"
+      ? { titleBarStyle: process.platform === "darwin" ? "hiddenInset" as const : "hidden" as const }
+      : {}),
     icon: getAppIconPath(),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
