@@ -30,7 +30,11 @@ export function SettingsDialog({
   label = "Settings",
   initialSection = "general",
   icon = "settings",
-}: Readonly<{ label?: string; initialSection?: "general" | "apps" }>) {
+}: Readonly<{
+  label?: string;
+  initialSection?: "general" | "apps";
+  icon?: "settings" | "apps";
+}>) {
   const [section, setSection] = useState<
     "general" | "appearance" | "updates" | "workspace" | "computer" | "vps" | "agents" | "keys" | "apps"
   >(initialSection);
@@ -44,14 +48,7 @@ export function SettingsDialog({
     { id: "keys" as const, label: "API keys", icon: KeyRoundIcon },
     { id: "apps" as const, label: "App connections", icon: AppWindowIcon },
   ];
-  let isApps;
-  if (icon === "settings") {
-    isApps = false;
-  } else if (icon == "apps") {
-    isApps = true;
-  } else {
-    isApps = false;
-  }
+  const TriggerIcon = icon === "apps" ? AppWindowIcon : SettingsIcon;
   return (
     <Dialog>
       <DialogTrigger
@@ -63,7 +60,7 @@ export function SettingsDialog({
           />
         }
       >
-        {isApps ? <AppWindowIcon className="size-4"/>: <SettingsIcon className="size-4" />} {label}
+        <TriggerIcon className="size-4" /> {label}
       </DialogTrigger>
       <DialogContent className="h-[680px] max-h-[88vh] gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <div className="grid h-full min-h-0 grid-cols-[190px_1fr]">

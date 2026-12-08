@@ -33,11 +33,11 @@ rust:
   before_script:
     - rustup component add clippy rustfmt
     - apt-get update
-    - apt-get install -y libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev pkg-config
+    - apt-get install -y libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev libxdo-dev libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
   script:
-    - cargo test
-    - cargo clippy --all-targets --all-features -- -D warnings
-    - cargo fmt --check
+    - cargo test --manifest-path apps/desktop-rust/Cargo.toml
+    - cargo clippy --manifest-path apps/desktop-rust/Cargo.toml --all-targets --all-features -- -D warnings
+    - cargo fmt --manifest-path apps/desktop-rust/Cargo.toml --check
 
 package_linux:
   stage: package
@@ -48,7 +48,7 @@ package_linux:
     - if: '$CI_PIPELINE_SOURCE == "web"'
   before_script:
     - apt-get update
-    - apt-get install -y curl build-essential libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf rpm zstd portaudio19-dev pkg-config
+    - apt-get install -y curl build-essential libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm zstd portaudio19-dev pkg-config
     - curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
     - export PATH="$CARGO_HOME/bin:$PATH"
     - rustup default stable
@@ -61,14 +61,11 @@ package_linux:
     - npm run typecheck
     - npm run lint
     - node --test scripts/tests/*.test.mjs
-    - cargo build --release
-    - |-
-      python3 -c "import pathlib,shutil,subprocess; host=next(x.split(': ',1)[1] for x in subprocess.check_output(['rustc','-vV'],text=True).splitlines() if x.startswith('host: ')); d=pathlib.Path('apps/desktop/src-tauri/binaries'); d.mkdir(parents=True,exist_ok=True); shutil.copy2('target/release/memo',d/f'memo-{host}')"
-    - pnpm --filter @memo/desktop tauri build --bundles deb,rpm,appimage
+    - pnpm --filter @memo/desktop-rust tauri build --bundles deb,rpm,appimage
   artifacts:
     name: "memo-linux-x64-$CI_COMMIT_REF_SLUG"
     expire_in: 14 days
-    paths: [apps/desktop/src-tauri/target/release/bundle/]
+    paths: [apps/desktop-rust/target/release/bundle/]
 
 publish_release:
   stage: release
@@ -83,7 +80,7 @@ publish_release:
     GITLAB_TOKEN: "$CI_JOB_TOKEN"
   script:
     - mkdir -p release-assets
-    - find apps/desktop/src-tauri/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} release-assets/ \;
+    - find apps/desktop-rust/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} release-assets/ \;
     - test -n "$(find release-assets -type f -print -quit)"
     - sha256sum release-assets/* > release-assets/SHA256SUMS.txt
-    - glab release create "$CI_COMMIT_TAG" release-assets/* --name "Memo $CI_COMMIT_TAG" --notes "Linux desktop installers include the native memo Rust CLI. No separate CLI or Python gateway installation is required."
+    - glab release create "$CI_COMMIT_TAG" release-assets/* --name "Memo $CI_COMMIT_TAG" --notes "Linux desktop installers for the Memo Tauri desktop app."

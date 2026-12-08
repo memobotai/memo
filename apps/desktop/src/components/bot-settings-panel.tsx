@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { ContextMenu } from "@/components/ui/context-menu";
 import { isActiveComposioStatus } from "@/agents/composio-status";
 import { agentColorHex } from "@/agents/agent-color";
-import { MASCOT_BODIES, type MascotBodyId } from "@/agents/mascot-bodies";
+import { MASCOT_BODIES } from "@/agents/mascot-bodies";
 import { MascotAvatar } from "@/agents/mascot-body";
 
 export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {

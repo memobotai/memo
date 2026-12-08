@@ -219,12 +219,13 @@ async fn handle_sse_data(
                     .get("arguments")
                     .is_some_and(|args| args.is_object());
             if valid {
-                if let Some(result) = tool_call.get("result") {
-                    if let Some(sign_in) = result.get("memo_sign_in_url").and_then(Value::as_str) {
-                        if sign_in.starts_with("https://") {
-                            open_external(sign_in);
-                        }
-                    }
+                if let Some(sign_in) = tool_call
+                    .get("result")
+                    .and_then(|result| result.get("memo_sign_in_url"))
+                    .and_then(Value::as_str)
+                    && sign_in.starts_with("https://")
+                {
+                    open_external(sign_in);
                 }
                 emit_chat(
                     app,
@@ -268,13 +269,12 @@ async fn handle_sse_data(
             if let Some(content) = payload
                 .pointer("/choices/0/delta/content")
                 .and_then(Value::as_str)
+                && !content.is_empty()
             {
-                if !content.is_empty() {
-                    emit_chat(
-                        app,
-                        json!({ "id": request_id, "type": "delta", "content": content }),
-                    );
-                }
+                emit_chat(
+                    app,
+                    json!({ "id": request_id, "type": "delta", "content": content }),
+                );
             }
             Step::Continue
         }
@@ -369,10 +369,11 @@ async fn stream_chat(
             }
         }
     }
-    if matches!(step, Step::Continue) && !buffer.is_empty() {
-        if let Some(data) = sse_data(&buffer) {
-            step = handle_sse_data(app, &client, runtime, request_id, cancel, &data).await;
-        }
+    if matches!(step, Step::Continue)
+        && !buffer.is_empty()
+        && let Some(data) = sse_data(&buffer)
+    {
+        step = handle_sse_data(app, &client, runtime, request_id, cancel, &data).await;
     }
     match step {
         Step::Done => Outcome::Done,
@@ -403,10 +404,10 @@ pub fn chat_stream(
         return Ok(());
     }
 
-    if let Ok(streams) = runtime.streams.lock() {
-        if let Some(existing) = streams.get(&request_id) {
-            let _ = existing.send(true);
-        }
+    if let Ok(streams) = runtime.streams.lock()
+        && let Some(existing) = streams.get(&request_id)
+    {
+        let _ = existing.send(true);
     }
     let (tx, rx) = watch::channel(false);
     if let Ok(mut streams) = runtime.streams.lock() {
@@ -428,13 +429,12 @@ pub fn chat_stream(
                 );
             }
         }
-        if let Ok(mut streams) = runtime.streams.lock() {
-            if streams
+        if let Ok(mut streams) = runtime.streams.lock()
+            && streams
                 .get(&request_id)
                 .is_some_and(|sender| sender.same_channel(&tx))
-            {
-                streams.remove(&request_id);
-            }
+        {
+            streams.remove(&request_id);
         }
     });
     Ok(())
@@ -442,10 +442,10 @@ pub fn chat_stream(
 
 #[tauri::command]
 pub fn chat_cancel(runtime: State<'_, ChatRuntime>, request_id: String) -> Result<(), String> {
-    if let Ok(streams) = runtime.streams.lock() {
-        if let Some(sender) = streams.get(&request_id) {
-            let _ = sender.send(true);
-        }
+    if let Ok(streams) = runtime.streams.lock()
+        && let Some(sender) = streams.get(&request_id)
+    {
+        let _ = sender.send(true);
     }
     Ok(())
 }
@@ -456,10 +456,10 @@ pub fn permission_respond(
     id: String,
     allowed: bool,
 ) -> Result<(), String> {
-    if let Ok(mut permissions) = runtime.permissions.lock() {
-        if let Some(sender) = permissions.remove(&id) {
-            let _ = sender.send(allowed);
-        }
+    if let Ok(mut permissions) = runtime.permissions.lock()
+        && let Some(sender) = permissions.remove(&id)
+    {
+        let _ = sender.send(allowed);
     }
     Ok(())
 }

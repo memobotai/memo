@@ -28,14 +28,13 @@ impl GatewayProcess {
             .child
             .lock()
             .map_err(|_| "Gateway process state is unavailable".to_string())?;
-        if let Some(running) = child.as_mut() {
-            if running
+        if let Some(running) = child.as_mut()
+            && running
                 .try_wait()
                 .map_err(|error| error.to_string())?
                 .is_none()
-            {
-                return Ok(());
-            }
+        {
+            return Ok(());
         }
         *child = None;
 
@@ -134,11 +133,11 @@ impl GatewayProcess {
     }
 
     pub(super) fn stop(&self) {
-        if let Ok(mut child) = self.child.lock() {
-            if let Some(mut child) = child.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        if let Ok(mut child) = self.child.lock()
+            && let Some(mut child) = child.take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 }
