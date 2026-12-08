@@ -56,6 +56,21 @@ changes or `memo update` to install the latest source and locked dependencies.
 Running either installer again performs the same safe update and dependency
 sync.
 
+The installer asks whether to start the Memo gateway automatically at sign-in.
+This installs a per-user service (systemd user unit on Linux, LaunchAgent on
+macOS, or a Windows logon task). Manage it later from a terminal:
+
+```sh
+memo gateway service enable
+memo gateway service status
+memo gateway service disable
+```
+
+The service listens on `127.0.0.1:4010` by default, matching the desktop app.
+Override it with `MEMO_GATEWAY_SERVICE_HOST` and
+`MEMO_GATEWAY_SERVICE_PORT`, or pass `--host` and `--port` to the service
+command.
+
 ## Development
 
 Requirements:

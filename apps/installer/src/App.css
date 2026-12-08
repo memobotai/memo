@@ -176,6 +176,41 @@ code {
   white-space: nowrap;
 }
 
+.service-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 0.5);
+  background: color-mix(in oklab, var(--card) 65%, transparent);
+  cursor: pointer;
+}
+
+.service-option input {
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--brand);
+}
+
+.service-option span {
+  display: grid;
+  gap: 5px;
+}
+
+.service-option strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.service-option small {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
 button {
   font: inherit;
   font-size: 0.875rem;

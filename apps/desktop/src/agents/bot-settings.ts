@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { DEFAULT_MASCOT_BODY, type MascotBodyId } from "./mascot-bodies";
+import {
+  DEFAULT_MASCOT_BODY,
+  type MascotBodyId,
+} from "./mascot-bodies.ts";
 
 export type BotSettings = Readonly<{
   enabled: boolean;

@@ -13,6 +13,7 @@ if (-not $Yes) {
 
 $Shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Memo.lnk"
 Remove-Item -LiteralPath $Shortcut -Force -ErrorAction SilentlyContinue
+& schtasks.exe /Delete /TN "MemoGateway" /F *> $null
 
 $MemoBin = Join-Path $MemoRoot "bin"
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")

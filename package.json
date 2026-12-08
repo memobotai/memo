@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "pnpm --filter @memo/desktop start",
     "dev:desktop": "pnpm --filter @memo/desktop start",
+    "dev:phone": "pnpm --filter @memo/phone start",
     "dev:vite": "pnpm --filter @memo/desktop start:vite",
     "dev:gateway": "uv run memo gateway",
     "dev:tui": "pnpm --filter @memo/tui start",
