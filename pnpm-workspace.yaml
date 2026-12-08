@@ -17,3 +17,6 @@ allowBuilds:
   protobufjs: true
   sharp: true
   unrs-resolver: true
+
+patchedDependencies:
+  electron-installer-redhat@3.4.0: patches/electron-installer-redhat@3.4.0.patch

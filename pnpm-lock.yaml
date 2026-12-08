@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  electron-installer-redhat@3.4.0: f74ffe51e767ae4b73d961bb11801960828e4e870040e5509eb91d1888d54297
+
 importers:
 
   .:
@@ -9835,7 +9838,7 @@ snapshots:
       '@electron-forge/maker-base': 7.11.2(bluebird@3.7.2)(supports-color@8.1.1)
       '@electron-forge/shared-types': 7.11.2(bluebird@3.7.2)(supports-color@8.1.1)
     optionalDependencies:
-      electron-installer-redhat: 3.4.0(supports-color@8.1.1)
+      electron-installer-redhat: 3.4.0(patch_hash=f74ffe51e767ae4b73d961bb11801960828e4e870040e5509eb91d1888d54297)(supports-color@8.1.1)
     transitivePeerDependencies:
       - bluebird
       - supports-color
@@ -14008,7 +14011,7 @@ snapshots:
       - supports-color
     optional: true
 
-  electron-installer-redhat@3.4.0(supports-color@8.1.1):
+  electron-installer-redhat@3.4.0(patch_hash=f74ffe51e767ae4b73d961bb11801960828e4e870040e5509eb91d1888d54297)(supports-color@8.1.1):
     dependencies:
       '@malept/cross-spawn-promise': 1.1.1
       debug: 4.4.3(supports-color@8.1.1)
