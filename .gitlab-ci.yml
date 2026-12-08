@@ -9,11 +9,10 @@ workflow:
 
 variables:
   PNPM_VERSION: "11.15.1"
-  CARGO_HOME: "$CI_PROJECT_DIR/.cargo"
 
 cache:
   key: "$CI_JOB_NAME-$CI_COMMIT_REF_SLUG"
-  paths: [.cargo/, node_modules/, apps/desktop/node_modules/]
+  paths: [node_modules/, apps/desktop/node_modules/]
 
 frontend:
   stage: validate
@@ -26,19 +25,6 @@ frontend:
     - npm run lint
     - node --test scripts/tests/*.test.mjs
 
-rust:
-  stage: validate
-  image: rust:latest
-  tags: [saas-linux-small-amd64]
-  before_script:
-    - rustup component add clippy rustfmt
-    - apt-get update
-    - apt-get install -y libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev libxdo-dev libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev pkg-config
-  script:
-    - cargo test --manifest-path apps/desktop-rust/Cargo.toml
-    - cargo clippy --manifest-path apps/desktop-rust/Cargo.toml --all-targets --all-features -- -D warnings
-    - cargo fmt --manifest-path apps/desktop-rust/Cargo.toml --check
-
 package_linux:
   stage: package
   image: node:24-bookworm
@@ -48,24 +34,20 @@ package_linux:
     - if: '$CI_PIPELINE_SOURCE == "web"'
   before_script:
     - apt-get update
-    - apt-get install -y curl build-essential libx11-dev libxtst-dev libxinerama-dev libxcursor-dev libxrandr-dev libxi-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf rpm zstd portaudio19-dev pkg-config
-    - curl https://sh.rustup.rs -sSf | sh -s -- -y --profile minimal
-    - export PATH="$CARGO_HOME/bin:$PATH"
-    - rustup default stable
+    - apt-get install -y curl build-essential patchelf zstd
     - npm install --global pnpm@$PNPM_VERSION
     - pnpm install --frozen-lockfile
   script:
-    - export PATH="$CARGO_HOME/bin:$PATH"
     - mkdir -p .sandbox-build
     - touch .sandbox-build/MemoSandbox.exe
     - npm run typecheck
     - npm run lint
     - node --test scripts/tests/*.test.mjs
-    - pnpm --filter @memo/desktop-rust tauri build --bundles deb,rpm,appimage
+    - pnpm --filter @memo/desktop make
   artifacts:
     name: "memo-linux-x64-$CI_COMMIT_REF_SLUG"
     expire_in: 14 days
-    paths: [apps/desktop-rust/target/release/bundle/]
+    paths: [apps/desktop/out/make/]
 
 publish_release:
   stage: release
@@ -80,7 +62,7 @@ publish_release:
     GITLAB_TOKEN: "$CI_JOB_TOKEN"
   script:
     - mkdir -p release-assets
-    - find apps/desktop-rust/target/release/bundle -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) -exec cp {} release-assets/ \;
+    - find apps/desktop/out/make -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.zip' \) -exec cp {} release-assets/ \;
     - test -n "$(find release-assets -type f -print -quit)"
     - sha256sum release-assets/* > release-assets/SHA256SUMS.txt
-    - glab release create "$CI_COMMIT_TAG" release-assets/* --name "Memo $CI_COMMIT_TAG" --notes "Linux desktop installers for the Memo Tauri desktop app."
+    - glab release create "$CI_COMMIT_TAG" release-assets/* --name "Memo $CI_COMMIT_TAG" --notes "Linux desktop packages for the Memo Electron desktop app."
