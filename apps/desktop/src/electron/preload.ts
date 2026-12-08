@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld("desktopApi", {
     minimize: () => ipcRenderer.send("window:minimize"),
     toggleMaximize: () => ipcRenderer.send("window:toggle-maximize"),
     close: () => ipcRenderer.send("window:close"),
+    getTitlebarMode: () => ipcRenderer.invoke("window:titlebar-mode"),
+    setTitlebarMode: (mode: "custom" | "native") => ipcRenderer.invoke("window:set-titlebar-mode", mode),
   },
   streamChat: (
     request: {
@@ -76,6 +78,7 @@ contextBridge.exposeInMainWorld("desktopApi", {
         computerTarget?: "host" | "local_vm" | "vps";
         cli?: string;
         model?: string;
+        color?: string;
       },
     ) => ipcRenderer.invoke("agents:update", agentId, changes),
   },
@@ -115,7 +118,8 @@ contextBridge.exposeInMainWorld("desktopApi", {
       token?: string;
     }) => ipcRenderer.invoke("virtual-desktop:save", settings),
     start: () => ipcRenderer.invoke("virtual-desktop:start"),
-    stop: () => ipcRenderer.invoke("virtual-desktop:stop"),
+    stop: (target: "local_vm" | "vps" = "local_vm") =>
+      ipcRenderer.invoke("virtual-desktop:stop", target),
     open: (target: "local_vm" | "vps" = "local_vm") =>
       ipcRenderer.invoke("virtual-desktop:open", target),
     preview: (target: "local_vm" | "vps" = "local_vm") =>

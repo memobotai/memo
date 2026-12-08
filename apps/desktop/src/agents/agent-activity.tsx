@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { MascotAvatar } from "@/agents/mascot-body";
+import type { MascotBodyId } from "@/agents/mascot-bodies";
 
 export type AgentActivity = "idle" | "loading" | "done" | "error";
 
@@ -28,22 +30,29 @@ export function setAgentActivity(agentId: string, activity: AgentActivity) {
 }
 
 /**
- * Small colored status dot. The agent color carries identity; the dot pulses
- * while the agent is working so activity stays legible without ASCII art.
+ * The agent's mascot, carrying identity and status together. It pulses while
+ * the agent is working, so activity stays legible without a separate dot.
  */
-export function AgentActivityDot({
+export function AgentAvatar({
   agentId,
-  className = "",
+  body,
   color,
-}: Readonly<{ agentId: string; className?: string; color?: string }>) {
+  className = "",
+}: Readonly<{
+  agentId: string;
+  body: MascotBodyId;
+  color?: string;
+  className?: string;
+}>) {
   const activity = useActivityStore((state) => state.activities[agentId] ?? "idle");
   return (
     <span
-      className={`inline-block size-2 shrink-0 rounded-full ${activity === "loading" ? "animate-pulse" : ""} ${className}`}
-      style={color ? { backgroundColor: color } : undefined}
+      className={`relative inline-flex shrink-0 ${activity === "loading" ? "animate-pulse" : ""} ${className}`}
       role="status"
       aria-label={`Agent ${activity}`}
       title={activity}
-    />
+    >
+      <MascotAvatar body={body} color={color} className="size-full" />
+    </span>
   );
 }

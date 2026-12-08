@@ -2,9 +2,7 @@ name: memo-cua
 
 services:
   desktop:
-    build:
-      context: .
-    image: memo-cua-desktop:local
+    image: docker.io/trycua/xfce-cua:latest
     container_name: memo-cua-desktop
     restart: unless-stopped
     shm_size: "2gb"

@@ -173,9 +173,9 @@ export function AgentDesktopPanel({
   };
 
   return (
-    <aside className="h-full w-[320px] shrink-0 overflow-y-auto border-l border-border/60 bg-background/95 pt-14 backdrop-blur-xl xl:w-[360px]">
+    <aside className="fixed right-3 top-[6.5rem] bottom-3 z-[60] w-[320px] overflow-y-auto rounded-lg border border-border bg-popover shadow-xl xl:w-[360px]">
       <div className="grid gap-4 p-3">
-        <section className="grid grid-cols-4 gap-2" aria-label="Agent actions">
+        <div className="grid grid-cols-4 gap-2" aria-label="Agent actions">
           <button
             type="button"
             disabled={switchingComputer}
@@ -235,7 +235,7 @@ export function AgentDesktopPanel({
             <CalendarPlusIcon className="size-5" />
             <span>Add routine</span>
           </button>
-        </section>
+        </div>
 
         {computerError && (
           <p role="alert" className="text-xs text-destructive">
@@ -243,7 +243,7 @@ export function AgentDesktopPanel({
           </p>
         )}
 
-        <section className="grid gap-2">
+        <div className="grid gap-2">
           <div className="flex items-center justify-between">
             <div>
               <p className="text-sm font-medium">Desktop preview</p>
@@ -291,9 +291,9 @@ export function AgentDesktopPanel({
               </div>
             )}
           </div>
-        </section>
+        </div>
 
-        <section className="grid gap-3">
+        <div className="grid gap-3">
           <div>
             <p className="text-sm font-medium">Routines</p>
             <p className="text-xs text-muted-foreground">
@@ -400,7 +400,7 @@ export function AgentDesktopPanel({
               </p>
             )}
           </div>
-        </section>
+        </div>
       </div>
     </aside>
   );

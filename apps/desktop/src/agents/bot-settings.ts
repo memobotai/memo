@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
+import { DEFAULT_MASCOT_BODY, type MascotBodyId } from "./mascot-bodies";
 
 export type BotSettings = Readonly<{
   enabled: boolean;
   name: string;
   command: string;
+  body: MascotBodyId;
   instructions: string;
   allowedTools: readonly BotTool[];
   permissionMode: PermissionMode;
@@ -42,6 +44,7 @@ const defaults = (agentName = "memo"): BotSettings => ({
   enabled: false,
   name: agentName,
   command: agentName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "memo",
+  body: DEFAULT_MASCOT_BODY,
   instructions:
     "Act as a persistent task bot. Track the current objective, report progress briefly, and finish with the next useful action.",
   allowedTools: ALL_BOT_TOOLS,
@@ -74,6 +77,7 @@ const normalizeBotSettings = (
     typeof stored.name === "string" && stored.name.trim()
       ? stored.name
       : agentName,
+  body: typeof stored.body === "string" ? (stored.body as MascotBodyId) : DEFAULT_MASCOT_BODY,
   allowedTools: Array.isArray(stored.allowedTools)
     ? stored.allowedTools.filter((tool): tool is BotTool =>
         ALL_BOT_TOOLS.includes(tool as BotTool),

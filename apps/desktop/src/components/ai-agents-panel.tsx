@@ -70,7 +70,7 @@ export function AiAgentsPanel() {
   };
 
   return (
-    <section className="grid gap-4">
+    <div className="grid gap-4">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-base font-semibold">Connect AI agents</h3>
@@ -201,6 +201,6 @@ export function AiAgentsPanel() {
           {error}
         </p>
       )}
-    </section>
+    </div>
   );
 }

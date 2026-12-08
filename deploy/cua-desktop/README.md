@@ -122,6 +122,6 @@ docker compose down
 `docker compose down` preserves the volumes. To intentionally remove the
 persistent desktop data as well, use `docker compose down --volumes`.
 
-The image is based on CUA's canonical `trycua/cua-xfce:latest` sandbox, which
+The container runs CUA's Ubuntu 24.04 `ghcr.io/trycua/linux:24.04` image, which
 includes the XFCE desktop, control API, and noVNC service. Rebuild periodically
 to pick up upstream security and driver updates.

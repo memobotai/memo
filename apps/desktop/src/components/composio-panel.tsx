@@ -187,7 +187,7 @@ export function ComposioPanel() {
   );
   return (
     <div className="grid gap-4">
-      <section className="grid gap-3">
+      <div className="grid gap-3">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-sm font-medium">App connections</p>
@@ -267,7 +267,7 @@ export function ComposioPanel() {
             Finish signing in in your browser. Waiting for the connection…
           </p>
         )}
-      </section>
+      </div>
       {catalogError && (
         <p role="alert" className="text-xs text-destructive">
           {catalogError}

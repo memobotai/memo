@@ -1,4 +1,4 @@
-FROM trycua/cua-xfce:latest
+FROM ghcr.io/trycua/linux:24.04
 
 LABEL org.opencontainers.image.title="Memo CUA Desktop" \
       org.opencontainers.image.description="Portable isolated Linux desktop for Memo computer use" \

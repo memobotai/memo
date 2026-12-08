@@ -219,13 +219,50 @@ def _hermes_catalog_ids(payload: Any) -> list[str]:
     return list(dict.fromkeys(entries))
 
 
-def _hermes_models() -> list[str]:
-    """Hermes' curated model list: its disk cache, else the live manifest.
+def _hermes_provider_models() -> list[str]:
+    """Model ids the Hermes CLI last fetched live for each configured provider.
 
-    Hermes' `/model` picker reads `<hermes home>/cache/model_catalog.json`
-    (same data it publishes at HERMES_CATALOG_URL); the manifest never breaks
-    the picker, so a missing or stale cache is safe to ignore here too.
+    ``hermes model`` populates ``<hermes home>/provider_models_cache.json`` with
+    each provider's real ``/v1/models`` list; entries flagged ``fallback`` are
+    degraded curated rows and are skipped.
     """
+    import json
+
+    cache_path = _hermes_home() / "provider_models_cache.json"
+    try:
+        payload = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    entries: list[str] = []
+    for slug, entry in payload.items():
+        if not isinstance(slug, str) or not isinstance(entry, dict):
+            continue
+        if entry.get("fallback"):
+            continue
+        models = entry.get("models")
+        if not isinstance(models, list):
+            continue
+        prefix = slug.strip().lower()
+        if not prefix:
+            continue
+        for model in models:
+            if isinstance(model, str) and model.strip():
+                entries.append(f"{prefix}:{model.strip()}")
+    return list(dict.fromkeys(entries))
+
+
+def _hermes_models() -> list[str]:
+    """Hermes' model list: the CLI's live provider cache, else its curated catalog.
+
+    The curated catalog never breaks the picker, so a missing or stale source is
+    safe to ignore here too.
+    """
+    cli_models = _hermes_provider_models()
+    if cli_models:
+        return cli_models
+
     import json
     import urllib.request
 

@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import App from "./App";
 import { AgentDesktopPanel } from "@/agents/agent-desktop-panel";
 import Titlebar from "@/components/titlebar";
-import { AppSidebar } from "@/components/app-sidebar";
+import { AppSidebar, SidebarChromeProvider, useSidebarWidth } from "@/components/app-sidebar";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { RuntimeProvider } from "@/runtime-provider";
 import { AgentSetupGate } from "@/agents/agent-setup-gate";
@@ -18,12 +18,14 @@ import { AgentGroupProvider } from "@/agents/agent-groups";
 
 function WorkspaceSession() {
   const { activeAgent } = useAgents();
+  const sidebarWidth = useSidebarWidth();
   const [rightPanel, setRightPanel] = useState<"desktop" | "models" | "activity" | null>(
     null,
   );
   return (
     <>
       <Titlebar
+        sidebarWidth={sidebarWidth}
         desktopOpen={rightPanel === "desktop"}
         modelOpen={rightPanel === "models"}
         onDesktopToggle={() =>
@@ -35,7 +37,7 @@ function WorkspaceSession() {
         activityOpen={rightPanel === "activity"}
         onActivityToggle={() => setRightPanel((value) => value === "activity" ? null : "activity")}
       />
-      <div className="ml-72 min-w-0 flex-1">
+      <div className="min-w-0 flex-1" style={{ marginLeft: `${sidebarWidth}px` }}>
         <App />
       </div>
       {rightPanel === "desktop" && <AgentDesktopPanel agent={activeAgent} />}
@@ -47,13 +49,15 @@ function WorkspaceSession() {
 
 function WorkspaceShell() {
   return (
-    <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
-      <AppSidebar />
-      <RuntimeProvider>
-        <WorkspaceShortcuts />
-        <WorkspaceSession />
-      </RuntimeProvider>
-    </SidebarProvider>
+    <SidebarChromeProvider>
+      <SidebarProvider className="h-dvh min-h-0 overflow-hidden">
+        <AppSidebar />
+        <RuntimeProvider>
+          <WorkspaceShortcuts />
+          <WorkspaceSession />
+        </RuntimeProvider>
+      </SidebarProvider>
+    </SidebarChromeProvider>
   );
 }
 

@@ -3,8 +3,7 @@ import { LoaderCircleIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { CreateAgentDialog } from "@/agents/create-agent-dialog";
 import { BotOnboardingDialog } from "@/agents/bot-onboarding-dialog";
 import { useAgents } from "@/agents/agent-provider";
-import { AgentActivityDot } from "@/agents/agent-activity";
-import { moderatedAgentColor } from "@/agents/agent-color";
+import { AgentAvatar } from "@/agents/agent-activity";
 import { CreateAgentGroupDialog } from "@/agents/create-agent-group-dialog";
 import { EditAgentGroupDialog } from "@/agents/edit-agent-group-dialog";
 import { useAgentGroups } from "@/agents/agent-groups";
@@ -20,6 +19,8 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { Button } from "@/components/ui/button";
+import { ContextMenu } from "@/components/ui/context-menu";
+import { BotSettingsDialog } from "@/components/bot-settings-dialog";
 
 type StoredBot = Readonly<{ name: string; enabled: boolean }>;
 
@@ -53,6 +54,7 @@ export function AgentSidebarSection({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [bots, setBots] = useState<readonly StoredBot[] | null>(null);
   const [botSetupOpen, setBotSetupOpen] = useState(false);
+  const [botSettingsAgentId, setBotSettingsAgentId] = useState<string | null>(null);
 
   useEffect(() => {
     const list = window.desktopApi?.bots?.list;
@@ -99,39 +101,63 @@ export function AgentSidebarSection({
 
   return (
     <SidebarGroup className="shrink-0 px-2.5 pt-3 pb-2">
-      <SidebarGroupLabel className="font-display text-[13px] font-medium text-muted-foreground">
-        Agents
+      <SidebarGroupLabel className="flex items-center justify-between font-display text-[13px] font-medium text-muted-foreground">
+        <span>Agents</span>
+        <CreateAgentDialog />
       </SidebarGroupLabel>
       <SidebarGroupContent>
-        <div className="mb-1">
-          <CreateAgentDialog />
-        </div>
         <SidebarMenu className="gap-1">
           {visibleAgents.map((agent) => (
             <SidebarMenuItem key={agent.id}>
-              <SidebarMenuButton
-                isActive={agent.id === activeAgent.id}
-                aria-pressed={agent.id === activeAgent.id}
-                onClick={() => chooseAgent(agent.id)}
-                className="h-11 rounded-sm data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground"
-                tooltip={`${agent.name} — ${agent.role}`}
+              <ContextMenu
+                items={[
+                  {
+                    label: "Edit settings",
+                    onClick: () => chooseAgent(agent.id),
+                  },
+                  {
+                    label: "Bot settings",
+                    onClick: () => setBotSettingsAgentId(agent.id),
+                  },
+                  {
+                    label: "Duplicate",
+                    onClick: () => {
+                      console.log("Duplicate agent:", agent.id);
+                    },
+                  },
+                  {
+                    label: "Delete",
+                    onClick: () => void remove(agent.id, agent.name),
+                    disabled: agent.builtIn,
+                    destructive: true,
+                  },
+                ]}
               >
-                <AgentActivityDot
-                  agentId={agent.id}
-                  className="mx-2"
-                  color={moderatedAgentColor(agent.color)}
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center truncate text-sm font-medium">
-                    <span className="truncate">{agent.name}</span>
-                    <BotStatus agentId={agent.id} agentName={agent.name} />
+                <SidebarMenuButton
+                  isActive={agent.id === activeAgent.id}
+                  aria-pressed={agent.id === activeAgent.id}
+                  onClick={() => chooseAgent(agent.id)}
+                  className="h-11 rounded-sm data-active:bg-muted data-active:text-foreground data-active:ring-0"
+                  tooltip={`${agent.name} — ${agent.role}`}
+                >
+                  <AgentAvatar
+                    agentId={agent.id}
+                    body={agent.body}
+                    color={agent.color}
+                    className="mx-2 size-6"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center truncate text-sm font-medium">
+                      <span className="truncate">{agent.name}</span>
+                      <BotStatus agentId={agent.id} agentName={agent.name} />
+                    </span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {agent.role}
+                    </span>
                   </span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {agent.role}
-                  </span>
-                </span>
-                <WorkspaceStatusBadge scope={`agent.${agent.id}`} />
-              </SidebarMenuButton>
+                  <WorkspaceStatusBadge scope={`agent.${agent.id}`} />
+                </SidebarMenuButton>
+              </ContextMenu>
               {!agent.builtIn && (
                 <SidebarMenuAction
                   aria-label={`Delete ${agent.name}`}
@@ -181,21 +207,37 @@ export function AgentSidebarSection({
         />
         <div className="mt-4 flex items-center justify-between px-2 font-display text-[13px] font-medium text-muted-foreground">
           <span>Groups</span>
+          <CreateAgentGroupDialog />
         </div>
-        <CreateAgentGroupDialog />
         <SidebarMenu className="mt-1 gap-1">
           {groups.map((group) => (
             <SidebarMenuItem key={group.id}>
-              <SidebarMenuButton
-                isActive={group.id === activeGroup?.id}
-                onClick={() => selectGroup(group.id)}
-                className="h-10 rounded-sm"
-                tooltip={`${group.name} — ${group.memberIds.length} agents`}
+              <ContextMenu
+                items={[
+                  {
+                    label: "Edit group",
+                    onClick: () => selectGroup(group.id),
+                  },
+                  {
+                    label: "Delete group",
+                    onClick: () => {
+                      if (window.confirm(`Are you sure you want to delete group "${group.name}"?`)) deleteGroup(group.id);
+                    },
+                    destructive: true,
+                  },
+                ]}
               >
-                <UsersIcon className="size-4 text-primary" />
-                <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                <WorkspaceStatusBadge scope={`group.${group.id}`} />
-              </SidebarMenuButton>
+                <SidebarMenuButton
+                  isActive={group.id === activeGroup?.id}
+                  onClick={() => selectGroup(group.id)}
+                  className="h-10 rounded-sm data-active:bg-muted data-active:text-foreground data-active:ring-0"
+                  tooltip={`${group.name} — ${group.memberIds.length} agents`}
+                >
+                  <UsersIcon className="size-4 text-primary" />
+                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                  <WorkspaceStatusBadge scope={`group.${group.id}`} />
+                </SidebarMenuButton>
+              </ContextMenu>
               <EditAgentGroupDialog group={group} />
               <SidebarMenuAction
                 aria-label={`Delete ${group.name}`}
@@ -210,6 +252,12 @@ export function AgentSidebarSection({
           ))}
         </SidebarMenu>
       </SidebarGroupContent>
+      {botSettingsAgentId && (
+        <BotSettingsDialog
+          agentId={botSettingsAgentId}
+          onClose={() => setBotSettingsAgentId(null)}
+        />
+      )}
     </SidebarGroup>
   );
 }

@@ -16,6 +16,8 @@ declare global {
         minimize(): void;
         toggleMaximize(): void;
         close(): void;
+        getTitlebarMode(): Promise<"custom" | "native">;
+        setTitlebarMode(mode: "custom" | "native"): Promise<void>;
       };
       streamChat(
         request: {
@@ -69,6 +71,7 @@ declare global {
             computerTarget?: "host" | "local_vm" | "vps";
             cli?: string;
             model?: string;
+            color?: string;
           },
         ): Promise<AgentProfileData>;
       };
@@ -115,7 +118,7 @@ declare global {
           token?: string;
         }): Promise<{ saved: true }>;
         start(): Promise<VirtualDesktopProbe>;
-        stop(): Promise<{
+        stop(target?: "local_vm" | "vps"): Promise<{
           stopped: true;
           containerEngine: "podman" | "docker";
         }>;

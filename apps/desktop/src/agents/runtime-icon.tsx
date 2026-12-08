@@ -31,3 +31,18 @@ export function RuntimeIcon({
     </span>
   );
 }
+
+export function modelProviderRuntime(
+  model: string,
+  fallback: CLIBackendId,
+): CLIBackendId {
+  const normalized = model.toLowerCase().replace(/^openrouter:/, "");
+  if (/claude|anthropic/.test(normalized)) return "claude";
+  if (/gemini|google/.test(normalized)) return "antigravity";
+  if (/grok|xai/.test(normalized)) return "grok-build";
+  if (/openai|(^|[/:-])gpt[-/]|(^|[/:-])o[134](?:[-./:]|$)/.test(normalized)) {
+    return "codex";
+  }
+  if (/ollama|llama|qwen|mistral|deepseek/.test(normalized)) return "ollama";
+  return fallback;
+}
