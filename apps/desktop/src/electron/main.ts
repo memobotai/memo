@@ -12,7 +12,6 @@ import { registerVirtualDesktop } from "./virtual-desktop";
 import { stopAllDesktopControlIndicators } from "./desktop-control-indicator";
 import { registerWorkspace } from "./workspace";
 import { registerSourceUpdater } from "./source-updater";
-import { registerBotStore } from "./bot-store";
 import { loadTitlebarMode, loadWindowBounds, saveTitlebarMode, saveWindowBounds, type WindowBounds } from "./settings-store";
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
@@ -31,7 +30,6 @@ registerGatewayLifecycle();
 registerVirtualDesktop();
 registerWorkspace();
 registerSourceUpdater();
-registerBotStore();
 
 let tray: Tray | null = null;
 let quitting = false;

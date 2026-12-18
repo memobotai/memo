@@ -8,6 +8,14 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from utils.bots import (
+    bot_slug,
+    bot_store_path,
+    default_bot_config,
+    load_legacy_bots,
+    normalize_bot_config,
+)
+
 from .cli_backends import validate_agent_config
 
 DEFAULT_AGENT: dict[str, Any] = {
@@ -26,6 +34,7 @@ DEFAULT_AGENT: dict[str, Any] = {
     "composioToolkits": [],
     "computerTarget": "host",
     "builtIn": True,
+    "bot": default_bot_config("Memo"),
 }
 
 
@@ -34,6 +43,7 @@ class AgentStore:
         self._path = path
         self._lock = threading.RLock()
         self._agents = self._load()
+        self._migrate_legacy_bots()
 
     def _load(self) -> list[dict[str, Any]]:
         if self._path is None or not self._path.exists():
@@ -50,7 +60,7 @@ class AgentStore:
                 agents.append(self.validate(value, require_id=True))
             except ValueError:
                 continue
-        return [agent for agent in agents if agent["id"] != DEFAULT_AGENT["id"]]
+        return agents
 
     def _save(self) -> None:
         if self._path is None:
@@ -59,6 +69,66 @@ class AgentStore:
         temporary = self._path.with_suffix(f"{self._path.suffix}.tmp")
         temporary.write_text(json.dumps(self._agents, indent=2), encoding="utf-8")
         temporary.replace(self._path)
+
+    def _migrate_legacy_bots(self) -> None:
+        """Fold ~/.memo/bots.json into agent records (one-time migration)."""
+        if self._path is None:
+            return
+        legacy_path = bot_store_path()
+        bots = load_legacy_bots(legacy_path)
+        if not bots:
+            return
+        changed = False
+        for entry in bots:
+            name = str(entry.get("name") or "").strip()
+            if not name:
+                continue
+            bot_config = normalize_bot_config(entry, name)
+            bot_config["exposeApi"] = entry.get("enabled") is True
+            if entry.get("model"):
+                bot_config["model"] = str(entry["model"]).strip()
+            agent_id = entry.get("agentId")
+            agent = next(
+                (
+                    item
+                    for item in self._agents
+                    if (isinstance(agent_id, str) and item["id"] == agent_id)
+                    or bot_slug(str(item.get("name") or ""))
+                    == bot_slug(name)
+                ),
+                None,
+            )
+            if agent is None:
+                model = bot_config["model"] or DEFAULT_AGENT["model"]
+                try:
+                    agent = self.validate(
+                        {
+                            "id": (
+                                agent_id
+                                if isinstance(agent_id, str) and agent_id.strip()
+                                else str(uuid.uuid4())
+                            ),
+                            "name": name,
+                            "role": name,
+                            "instructions": str(entry.get("instructions") or ""),
+                            "cli": "codex",
+                            "model": model,
+                            "color": "var(--primary)",
+                            "bot": bot_config,
+                        }
+                    )
+                except ValueError:
+                    continue
+                self._agents.append(agent)
+            else:
+                agent["bot"] = {**agent.get("bot", {}), **bot_config}
+            changed = True
+        if changed:
+            self._save()
+        try:
+            legacy_path.replace(legacy_path.with_suffix(".json.migrated"))
+        except OSError:
+            pass
 
     @staticmethod
     def validate(value: object, *, require_id: bool = False) -> dict[str, Any]:
@@ -104,6 +174,11 @@ class AgentStore:
         if computer_target not in {"host", "local_vm", "vps"}:
             raise ValueError("Agent computerTarget must be host, local_vm, or vps")
         result["computerTarget"] = computer_target
+        built_in = value.get("builtIn", False)
+        if not isinstance(built_in, bool):
+            raise ValueError("Agent builtIn must be a boolean")
+        result["builtIn"] = built_in
+        result["bot"] = normalize_bot_config(value.get("bot"), result["name"])
         agent_id = value.get("id")
         if agent_id is not None and (
             not isinstance(agent_id, str) or not agent_id.strip()
@@ -154,13 +229,22 @@ class AgentStore:
             existing = next(
                 (item for item in self._agents if item["id"] == agent_id), None
             )
+            seeded = False
             if existing is None:
-                raise KeyError(agent_id)
+                if agent_id == DEFAULT_AGENT["id"]:
+                    existing = dict(DEFAULT_AGENT)
+                    seeded = True
+                else:
+                    raise KeyError(agent_id)
             updated = self.validate(
                 {**existing, **value, "id": agent_id}, require_id=True
             )
-            self._agents = [
-                updated if item["id"] == agent_id else item for item in self._agents
-            ]
+            if seeded:
+                self._agents.append(updated)
+            else:
+                self._agents = [
+                    updated if item["id"] == agent_id else item
+                    for item in self._agents
+                ]
             self._save()
             return dict(updated)

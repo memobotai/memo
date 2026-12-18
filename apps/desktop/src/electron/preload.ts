@@ -82,21 +82,6 @@ contextBridge.exposeInMainWorld("desktopApi", {
       },
     ) => ipcRenderer.invoke("agents:update", agentId, changes),
   },
-  bots: {
-    list: () => ipcRenderer.invoke("bots:list"),
-    save: (bot: {
-      agentId: string;
-      name: string;
-      command: string;
-      instructions: string;
-      enabled: boolean;
-      allowedTools: readonly string[];
-      permissionMode: "full_access" | "approve_for_me" | "always_ask";
-      allowedComposioTools: readonly string[];
-      allowedComposioApps: readonly string[];
-      allowedMcpServers: readonly string[];
-    }) => ipcRenderer.invoke("bots:save", bot),
-  },
   onPermissionRequest: (onRequest: (request: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, request: unknown) =>
       onRequest(request);

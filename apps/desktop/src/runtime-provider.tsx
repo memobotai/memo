@@ -186,8 +186,8 @@ const createModelAdapter = (
       tools: [],
     });
     if (workspace) useWorkspaceStatus.getState().start(workspace.scope);
-    const botSettings = getBotSettings(agent.id, agent.name);
-    const botPrompt = botSystemPrompt(botSettings);
+    const botSettings = getBotSettings(agent);
+    const botPrompt = botSystemPrompt(agent);
     const botUsesExistingApps = botSettings.allowedComposioApps.includes("*");
     const botComposioApps = botUsesExistingApps
       ? agent.composioToolkits
@@ -197,29 +197,18 @@ const createModelAdapter = (
       agent: {
         cli: agent.cli,
         model: agent.model,
-        composioEnabled: botSettings.enabled
-          ? botSettings.allowedTools.includes("integrations") &&
-            (botUsesExistingApps
-              ? agent.composioEnabled
-              : botComposioApps.length > 0)
-          : agent.composioEnabled,
+        composioEnabled:
+          botSettings.allowedTools.includes("integrations") &&
+          (botUsesExistingApps
+            ? agent.composioEnabled
+            : botComposioApps.length > 0),
         composioUserId: agent.composioUserId,
-        composioToolkits: botSettings.enabled
-          ? botComposioApps
-          : agent.composioToolkits,
+        composioToolkits: botComposioApps,
         computerTarget: agent.computerTarget,
-        allowedTools: botSettings.enabled
-          ? botSettings.allowedTools
-          : undefined,
-        permissionMode:
-          permissionModeOverride ??
-          (botSettings.enabled ? botSettings.permissionMode : "always_ask"),
-        allowedComposioTools: botSettings.enabled
-          ? botSettings.allowedComposioTools
-          : ["*"],
-        allowedMcpServers: botSettings.enabled
-          ? botSettings.allowedMcpServers
-          : [],
+        allowedTools: botSettings.allowedTools,
+        permissionMode: permissionModeOverride ?? botSettings.permissionMode,
+        allowedComposioTools: botSettings.allowedComposioTools,
+        allowedMcpServers: botSettings.allowedMcpServers,
       },
       messages: [
         {

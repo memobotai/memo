@@ -6,6 +6,32 @@ export const BOT_TOOL_IDS = ["browser", "computer", "integrations"] as const;
 export type BotToolId = (typeof BOT_TOOL_IDS)[number];
 export type PermissionMode = "full_access" | "approve_for_me" | "always_ask";
 
+/** Bot configuration stored on the agent record (`agent.bot`). */
+export type BotConfig = {
+  command: string;
+  instructions: string;
+  allowedTools: string[];
+  permissionMode: PermissionMode;
+  allowedComposioTools: string[];
+  allowedComposioApps: string[];
+  allowedMcpServers: string[];
+  model: string;
+  exposeApi: boolean;
+};
+
+/** Agent record as returned by GET /v1/agents (bot config included). */
+export type AgentRecord = {
+  id: string;
+  name: string;
+  role?: string;
+  instructions?: string;
+  cli?: string;
+  model?: string;
+  builtIn?: boolean;
+  bot?: Partial<BotConfig>;
+};
+
+/** View of an agent as a bot — every agent is a bot. */
 export type Bot = {
   agentId?: string;
   name: string;
@@ -20,120 +46,85 @@ export type Bot = {
   allowedMcpServers: string[];
 };
 
-export const storePath = () => join(homedir(), ".memo", "bots.json");
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
-export function loadBots(path: string = storePath()): Bot[] {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(path, "utf8"));
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter(
-      (bot): bot is Record<string, unknown> =>
-        isRecord(bot) &&
-        typeof bot.name === "string" &&
-        bot.name.trim().length > 0 &&
-        typeof bot.instructions === "string" &&
-        typeof bot.enabled === "boolean",
-    )
-    .map((bot) => ({
-      ...bot,
-      name: bot.name as string,
-      command: typeof bot.command === "string" ? bot.command : "bot",
-      instructions: bot.instructions as string,
-      enabled: bot.enabled as boolean,
-      model: typeof bot.model === "string" ? bot.model : undefined,
-      allowedTools: (Array.isArray(bot.allowedTools) ? bot.allowedTools : [
-        ...BOT_TOOL_IDS,
-      ]).filter(
-        (tool): tool is string =>
-          typeof tool === "string" &&
-          (BOT_TOOL_IDS as readonly string[]).includes(tool),
-      ),
-      permissionMode: (
-        ["full_access", "approve_for_me", "always_ask"] as const
-      ).includes(bot.permissionMode as PermissionMode)
-        ? (bot.permissionMode as PermissionMode)
-        : "always_ask",
-      allowedComposioTools: Array.isArray(bot.allowedComposioTools)
-        ? bot.allowedComposioTools.filter(
-            (tool): tool is string => typeof tool === "string",
-          )
-        : ["*"],
-      allowedComposioApps: Array.isArray(bot.allowedComposioApps)
-        ? bot.allowedComposioApps.filter(
-            (app): app is string => typeof app === "string",
-          )
-        : ["*"],
-      allowedMcpServers: Array.isArray(bot.allowedMcpServers)
-        ? bot.allowedMcpServers.filter(
-            (server): server is string => typeof server === "string",
-          )
-        : [],
-    }));
-}
+const strList = (value: unknown, fallback: string[]): string[] =>
+  Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : fallback;
 
-export function saveBots(bots: Bot[], path: string = storePath()): void {
-  mkdirSync(join(path, ".."), { recursive: true });
-  const temporary = `${path}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(bots, null, 2)}\n`, "utf8");
-  renameSync(temporary, path);
-}
-
-export function upsertBot(bot: Bot, path: string = storePath()): Bot {
-  const name = bot.name.trim().toLocaleLowerCase();
-  const bots = loadBots(path).filter(
-    (existing) => existing.name.trim().toLocaleLowerCase() !== name,
-  );
-  bots.push(bot);
-  saveBots(bots, path);
-  return bot;
+export function agentToBot(agent: AgentRecord): Bot {
+  const bot = isRecord(agent.bot) ? agent.bot : {};
+  const permissionMode = (
+    ["full_access", "approve_for_me", "always_ask"] as const
+  ).includes(bot.permissionMode as PermissionMode)
+    ? (bot.permissionMode as PermissionMode)
+    : "always_ask";
+  const model =
+    typeof bot.model === "string" && bot.model.trim()
+      ? bot.model.trim()
+      : typeof agent.model === "string"
+        ? agent.model
+        : undefined;
+  return {
+    agentId: agent.id,
+    name: agent.name,
+    command:
+      typeof bot.command === "string" && bot.command.trim()
+        ? bot.command.trim()
+        : botSlug(agent.name),
+    instructions:
+      typeof bot.instructions === "string" ? bot.instructions : "",
+    enabled: true,
+    ...(model ? { model } : {}),
+    allowedTools: strList(bot.allowedTools, [...BOT_TOOL_IDS]).filter((tool) =>
+      (BOT_TOOL_IDS as readonly string[]).includes(tool),
+    ),
+    permissionMode,
+    allowedComposioTools: strList(bot.allowedComposioTools, ["*"]),
+    allowedComposioApps: strList(bot.allowedComposioApps, ["*"]),
+    allowedMcpServers: strList(bot.allowedMcpServers, []),
+  };
 }
 
 export function findBot(name: string, bots: Bot[]): Bot | undefined {
-  const expected = name.trim().toLocaleLowerCase();
+  const expected = name.trim().toLowerCase();
   return bots.find(
     (bot) =>
       bot.enabled &&
-      (bot.name.trim().toLocaleLowerCase() === expected ||
-        (bot.command || "").trim().toLocaleLowerCase() === expected),
+      (bot.name.trim().toLowerCase() === expected ||
+        (bot.command || "").trim().toLowerCase() === expected),
   );
 }
 
 export function botSlug(value: string): string {
   const slug = value
     .trim()
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return slug || "bot";
 }
 
-export function newBotEntry(
+export function newBotConfig(
   name: string,
   command: string,
   instructions: string,
   model = "",
   apps: string[] = ["*"],
-): Bot {
+): BotConfig {
   const trimmedModel = model.trim();
   return {
-    name: name.trim(),
     command: botSlug(command.trim() || name),
     instructions: instructions.trim(),
-    enabled: true,
-    ...(trimmedModel ? { model: trimmedModel } : {}),
-    allowedComposioApps: apps.length ? apps : ["*"],
     allowedTools: [...BOT_TOOL_IDS],
     permissionMode: "always_ask",
     allowedComposioTools: ["*"],
+    allowedComposioApps: apps.length ? apps : ["*"],
     allowedMcpServers: [],
+    model: trimmedModel,
+    exposeApi: false,
   };
 }
 

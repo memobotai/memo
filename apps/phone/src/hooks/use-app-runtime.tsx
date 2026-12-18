@@ -1,3 +1,4 @@
+import axios, { isAxiosError } from "axios";
 import {
   AssistantRuntimeProvider,
   useLocalRuntime,
@@ -47,35 +48,46 @@ function parseSseContent(body: string) {
 
 export function createMemoModelAdapter(
   gatewayUrl: string,
-  agentId: string,
+  agent: Readonly<{ cli: string }>,
   model: string,
 ): ChatModelAdapter {
   return {
     async *run({ messages, abortSignal }) {
-      const response = await fetch(`${gatewayUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: {
-          Accept: "text/event-stream",
-          "Content-Type": "application/json",
-          "X-Memo-Desktop": "1",
-        },
-        body: JSON.stringify({
-          model,
-          memo_agent: agentId,
-          messages: textContent(messages),
-          stream: true,
-        }),
-        signal: abortSignal,
-      });
-
-      if (!response.ok) {
-        const payload = await response.text();
-        throw new Error(
-          payload.trim() || `Memo gateway request failed (${response.status}).`,
+      let body: string;
+      try {
+        const response = await axios.post(
+          `${gatewayUrl}/v1/chat/completions`,
+          {
+            model: "codex",
+            memo_agent: { cli: agent.cli, model },
+            messages: textContent(messages),
+            stream: true,
+          },
+          {
+            headers: {
+              Accept: "text/event-stream",
+              "Content-Type": "application/json",
+              "X-Memo-Desktop": "1",
+            },
+            responseType: "text",
+            signal: abortSignal,
+            transitional: { silentJSONParsing: false },
+          },
         );
+        body = typeof response.data === "string" ? response.data : "";
+      } catch (error) {
+        if (isAxiosError(error)) {
+          const payload =
+            typeof error.response?.data === "string"
+              ? error.response.data
+              : error.message;
+          throw new Error(
+            payload.trim() ||
+              `Memo gateway request failed (${error.response?.status ?? "network"}).`,
+          );
+        }
+        throw error;
       }
-
-      const body = await response.text();
       const text = parseSseContent(body);
       const content: ThreadAssistantMessagePart[] = [
         { type: "text", text: text || "The gateway returned no response." },
@@ -91,9 +103,8 @@ export function PhoneRuntimeProvider({
 }: Readonly<{ children: ReactNode }>) {
   const { gatewayUrl, activeAgent, activeModel } = usePhone();
   const adapter = useMemo(
-    () =>
-      createMemoModelAdapter(gatewayUrl, activeAgent.id, activeModel),
-    [gatewayUrl, activeAgent.id, activeModel],
+    () => createMemoModelAdapter(gatewayUrl, activeAgent, activeModel),
+    [gatewayUrl, activeAgent, activeModel],
   );
   const runtime = useLocalRuntime(adapter);
   return (

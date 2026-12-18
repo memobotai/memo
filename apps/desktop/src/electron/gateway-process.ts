@@ -168,19 +168,23 @@ async function runGatewayProbe(timeout: number): Promise<GatewayStatus> {
       memo_api_version?: unknown;
       desktop_control?: unknown;
     };
-    if (payload.memo_api_version !== 2 || payload.desktop_control !== true) {
+    if (payload.memo_api_version !== 2) {
       return {
         state: "error",
         running: false,
         latencyMs: null,
         message:
-          "A gateway is running on the desktop port, but it does not support Memo computer control.",
+          "A gateway is running on the desktop port, but it is not a compatible Memo gateway.",
       };
     }
+    const desktopControl = payload.desktop_control === true;
     return {
       state: "online",
       running: true,
       latencyMs: Math.round(performance.now() - startedAt),
+      message: desktopControl
+        ? undefined
+        : "Using the running gateway without desktop computer control.",
     };
   } catch {
     return { state: "offline", running: false, latencyMs: null };

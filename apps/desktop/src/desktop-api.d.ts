@@ -72,38 +72,9 @@ declare global {
             cli?: string;
             model?: string;
             color?: string;
+            bot?: Record<string, unknown>;
           },
         ): Promise<AgentProfileData>;
-      };
-      bots: {
-        list(): Promise<
-          Array<{
-            agentId?: string;
-            name: string;
-            command: string;
-            instructions: string;
-            enabled: boolean;
-            allowedTools: string[];
-            permissionMode: string;
-            allowedComposioTools: string[];
-            allowedComposioApps: string[];
-            allowedMcpServers: string[];
-            model?: string;
-          }>
-        >;
-        save: (bot: {
-          agentId: string;
-          name: string;
-          command: string;
-          instructions: string;
-          enabled: boolean;
-          allowedTools: readonly string[];
-          permissionMode: "full_access" | "approve_for_me" | "always_ask";
-          allowedComposioTools: readonly string[];
-          allowedComposioApps: readonly string[];
-          allowedMcpServers: readonly string[];
-          model?: string;
-        }) => Promise<{ saved: true }>;
       };
       onPermissionRequest(
         onRequest: (request: PermissionRequest) => void,
@@ -255,6 +226,7 @@ declare global {
     composioUserId: string;
     composioToolkits: readonly string[];
     computerTarget: "host" | "local_vm" | "vps";
+    bot?: Record<string, unknown>;
   };
 
   type AgentProfileData = NewAgentData & {

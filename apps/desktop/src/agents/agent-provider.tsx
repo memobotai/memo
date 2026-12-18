@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from "react";
 import type { CLIBackendId } from "@/agents/cli-options";
-import { syncBotSettingsFromStore } from "@/agents/bot-settings";
+import {
+  defaultBotSettings,
+  getBotSettings,
+  normalizeBotSettings,
+  type BotSettings,
+} from "@/agents/bot-settings";
 import {
   DEFAULT_MASCOT_BODY,
   MASCOT_BODIES,
@@ -31,6 +36,7 @@ export type AgentProfile = Readonly<{
   computerTarget: "host" | "local_vm" | "vps";
   color: string;
   body: MascotBodyId;
+  bot?: BotSettings;
   builtIn?: boolean;
 }>;
 
@@ -58,6 +64,7 @@ type AgentContextValue = Readonly<{
   ) => Promise<void>;
   updateAgentColor: (id: string, color: string) => Promise<void>;
   updateAgentBody: (id: string, body: MascotBodyId) => void;
+  updateAgentBot: (id: string, changes: Partial<BotSettings>) => Promise<void>;
 }>;
 
 const DEFAULT_AGENT: AgentProfile = {
@@ -77,6 +84,7 @@ const DEFAULT_AGENT: AgentProfile = {
   computerTarget: "host",
   color: "var(--primary)",
   body: DEFAULT_MASCOT_BODY,
+  bot: defaultBotSettings("Memo"),
   builtIn: true,
 };
 
@@ -88,6 +96,7 @@ const BUILTIN_MODEL_KEY = "memo.builtin-model.v1";
 const BUILTIN_CLI_KEY = "memo.builtin-cli.v1";
 const BUILTIN_COLOR_KEY = "memo.builtin-color.v1";
 const BUILTIN_BODY_KEY = "memo.builtin-body.v1";
+const BUILTIN_BOT_KEY = "memo.builtin-bot.v1";
 const AgentContext = createContext<AgentContextValue | null>(null);
 
 const isAgentProfile = (value: unknown): value is AgentProfile => {
@@ -143,6 +152,10 @@ const migrateAgent = (value: unknown): AgentProfile | null => {
           ? record.computerTarget
           : "host",
     body: typeof record.body === "string" ? record.body : DEFAULT_MASCOT_BODY,
+    bot: normalizeBotSettings(
+      record.bot,
+      typeof record.name === "string" ? record.name : "memo",
+    ),
   };
   return isAgentProfile(migrated) ? migrated : null;
 };
@@ -211,6 +224,18 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       ? (saved as MascotBodyId)
       : DEFAULT_MASCOT_BODY;
   });
+  const [builtInBot, setBuiltInBot] = useState<BotSettings>(() => {
+    try {
+      const saved: unknown = JSON.parse(
+        window.localStorage.getItem(BUILTIN_BOT_KEY) ?? "null",
+      );
+      return saved && typeof saved === "object"
+        ? { ...defaultBotSettings("Memo"), ...(saved as object) }
+        : defaultBotSettings("Memo");
+    } catch {
+      return defaultBotSettings("Memo");
+    }
+  });
   const builtInAgent = {
     ...DEFAULT_AGENT,
     computerTarget: builtInComputer,
@@ -218,6 +243,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     cli: builtInCli,
     color: builtInColor,
     body: builtInBody,
+    bot: builtInBot,
   };
   const activeAgent =
     agents.find((agent) => agent.id === activeId) ?? agents[0] ?? builtInAgent;
@@ -268,7 +294,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         ];
         persist(combined);
         window.localStorage.setItem(MIGRATED_KEY, "1");
-        void syncBotSettingsFromStore();
         setLoadError("");
         setLoaded(true);
       })
@@ -398,6 +423,32 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     [agents, persist],
   );
 
+  const updateAgentBot = useCallback(
+    async (id: string, changes: Partial<BotSettings>): Promise<void> => {
+      const agent =
+        agents.find((item) => item.id === id) ??
+        (id === DEFAULT_AGENT.id ? builtInAgent : undefined);
+      if (!agent) return;
+      const bot = { ...getBotSettings(agent), ...changes };
+      if (id === DEFAULT_AGENT.id) {
+        setBuiltInBot(bot);
+        window.localStorage.setItem(BUILTIN_BOT_KEY, JSON.stringify(bot));
+        void window.desktopApi.agents
+          .update(id, { bot })
+          .catch(() => {
+            /* best-effort mirror so /bot/memo stays in sync */
+          });
+      } else {
+        const updated = migrateAgent(
+          await window.desktopApi.agents.update(id, { bot }),
+        );
+        if (!updated) throw new Error("The gateway returned an invalid agent.");
+        persist(agents.map((item) => (item.id === id ? updated : item)));
+      }
+    },
+    [agents, builtInAgent, persist],
+  );
+
   const value = useMemo(
     () => ({
       agents,
@@ -414,6 +465,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentRuntime,
       updateAgentColor,
       updateAgentBody,
+      updateAgentBot,
     }),
     [
       agents,
@@ -430,6 +482,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentRuntime,
       updateAgentColor,
       updateAgentBody,
+      updateAgentBot,
     ],
   );
 

@@ -1,4 +1,5 @@
 import { exec } from "node:child_process";
+import type { AgentRecord, BotConfig } from "./bots";
 
 export type GatewayEvent = Record<string, unknown> & { type?: string };
 
@@ -151,6 +152,22 @@ export function openExternalUrl(url: string): void {
   exec(command, () => {});
 }
 
+export async function listAgents(): Promise<AgentRecord[]> {
+  const response = await fetch(`${GATEWAY_URL}/v1/agents`);
+  if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as {
+      detail?: string;
+    } | null;
+    throw new Error(
+      payload?.detail ?? `Agent list failed (${response.status}).`,
+    );
+  }
+  const payload = (await response.json()) as { data?: unknown };
+  return Array.isArray(payload.data)
+    ? (payload.data as AgentRecord[])
+    : [];
+}
+
 export async function createAgent(agent: {
   name: string;
   role: string;
@@ -159,6 +176,7 @@ export async function createAgent(agent: {
   cli: string;
   model: string;
   computerTarget?: string;
+  bot?: BotConfig;
 }): Promise<{ id: string }> {
   const response = await fetch(`${GATEWAY_URL}/v1/agents`, {
     method: "POST",

@@ -24,9 +24,9 @@ from starlette.concurrency import iterate_in_threadpool
 from utils.codex_auth import CodexAuth
 from utils.provider_transport import PROVIDERS
 from utils.bots import (
-    bot_prompt as store_bot_prompt,
+    agent_bot,
+    bot_prompt,
     bot_slug as store_bot_slug,
-    load_bots as load_store_bots,
 )
 from utils.gateway.realtime import proxy_realtime_websocket
 from utils.tools.browser import BrowserUseTool
@@ -893,14 +893,16 @@ def create_app(
 
     def _api_bot(command: str) -> dict[str, Any] | None:
         slug = store_bot_slug(command)
-        for bot in load_store_bots():
-            if bot.get("enabled") is not True:
+        for agent in agents.list():
+            bot = agent_bot(agent)
+            if bot.get("exposeApi") is not True:
                 continue
-            candidates = {store_bot_slug(str(bot.get("name") or ""))}
-            if bot.get("command"):
-                candidates.add(store_bot_slug(str(bot.get("command"))))
+            candidates = {
+                store_bot_slug(str(agent.get("name") or "")),
+                store_bot_slug(str(bot.get("command") or "")),
+            }
             if slug in candidates:
-                return bot
+                return agent
         return None
 
     def _require_api_bot(command: str) -> dict[str, Any]:
@@ -910,21 +912,29 @@ def create_app(
         return bot
 
     def _bot_agent(bot: dict[str, Any]) -> dict[str, Any]:
-        model = str(bot.get("model") or "").strip()
+        config = agent_bot(bot)
+        model = str(config.get("model") or "").strip() or str(
+            bot.get("model") or ""
+        ).strip()
         return {
-            "cli": "codex",
+            "cli": str(bot.get("cli") or "codex"),
             "model": model or settings.upstream_model,
-            "allowedTools": bot.get("allowedTools")
+            "allowedTools": config.get("allowedTools")
             or ["browser", "computer", "integrations"],
-            "permissionMode": bot.get("permissionMode") or "always_ask",
-            "allowedComposioTools": bot.get("allowedComposioTools") or ["*"],
-            "allowedMcpServers": bot.get("allowedMcpServers") or [],
+            "permissionMode": config.get("permissionMode") or "always_ask",
+            "allowedComposioTools": config.get("allowedComposioTools") or ["*"],
+            "allowedMcpServers": config.get("allowedMcpServers") or [],
         }
 
     @app.get("/bot/{command}/v1/models")
     async def bot_models(command: str):
         bot = _require_api_bot(command)
-        model = str(bot.get("model") or "").strip() or settings.upstream_model
+        config = agent_bot(bot)
+        model = (
+            str(config.get("model") or "").strip()
+            or str(bot.get("model") or "").strip()
+            or settings.upstream_model
+        )
         return {
             "object": "list",
             "data": [
@@ -943,7 +953,7 @@ def create_app(
         bot = _require_api_bot(command)
         payload = await _read_payload(request)
         payload["model"] = settings.model_alias
-        payload["instructions"] = store_bot_prompt(bot)
+        payload["instructions"] = bot_prompt(bot)
         payload["memo_agent"] = _bot_agent(bot)
         _check_payload(payload)
         return await _responses_reply(payload, request)
@@ -957,7 +967,7 @@ def create_app(
         messages = payload.get("messages")
         if isinstance(messages, list):
             payload["messages"] = [
-                {"role": "system", "content": store_bot_prompt(bot)},
+                {"role": "system", "content": bot_prompt(bot)},
                 *messages,
             ]
         _check_payload(payload)

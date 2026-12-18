@@ -1,5 +1,4 @@
 import { router } from "expo-router";
-import { Bot, Check } from "lucide-react-native";
 import {
   FlatList,
   Pressable,
@@ -12,11 +11,64 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePhone, type PhoneAgent } from "@/src/providers/phone-provider";
 import { colors } from "@/src/theme";
 
+type Palette = (typeof colors)["light"] | (typeof colors)["dark"];
+
+function AgentRow({
+  agent,
+  palette,
+  onPress,
+}: Readonly<{
+  agent: PhoneAgent;
+  palette: Palette;
+  onPress: () => void;
+}>) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Chat with ${agent.name}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.row,
+        { backgroundColor: pressed ? palette.muted : "transparent" },
+      ]}
+    >
+      <View
+        style={[
+          styles.avatar,
+          { backgroundColor: agent.color ?? palette.bubbleUser },
+        ]}
+      >
+        <Text style={styles.avatarText}>{agent.name.slice(0, 1)}</Text>
+      </View>
+      <View style={styles.rowCopy}>
+        <Text numberOfLines={1} style={[styles.name, { color: palette.foreground }]}>
+          {agent.name}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[styles.preview, { color: palette.mutedForeground }]}
+        >
+          {agent.description || agent.role}
+        </Text>
+      </View>
+      <View
+        style={[
+          styles.statusDot,
+          {
+            backgroundColor:
+              agent.id === "memo" ? palette.bubbleUser : palette.mutedForeground,
+          },
+        ]}
+      />
+    </Pressable>
+  );
+}
+
 export function AgentPickerScreen() {
   const insets = useSafeAreaInsets();
   const scheme = useColorScheme();
   const palette = colors[scheme === "dark" ? "dark" : "light"];
-  const { agents, activeAgent, selectAgent, gatewayStatus } = usePhone();
+  const { agents, selectAgent, gatewayStatus } = usePhone();
 
   const chooseAgent = (agent: PhoneAgent) => {
     selectAgent(agent.id);
@@ -27,39 +79,39 @@ export function AgentPickerScreen() {
     <View
       style={[
         styles.screen,
-        { paddingTop: insets.top + 16, backgroundColor: palette.background },
+        {
+          paddingTop: insets.top + 8,
+          backgroundColor: palette.background,
+        },
       ]}
     >
-      <View style={styles.heading}>
-        <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>
-          MEMO WORKSPACE
-        </Text>
-        <Text style={[styles.title, { color: palette.foreground }]}>
-          Choose an agent
-        </Text>
-        <Text style={[styles.subtitle, { color: palette.mutedForeground }]}>
-          Pick who you want to work with.
-        </Text>
-        <View style={styles.connection}>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: palette.foreground }]}>Memo</Text>
+        <View style={styles.headerStatus}>
           <View
             style={[
-              styles.connectionDot,
+              styles.statusDot,
               {
                 backgroundColor:
                   gatewayStatus === "online" ? "#55a67a" : "#c89552",
               },
             ]}
           />
-          <Text style={[styles.connectionText, { color: palette.mutedForeground }]}>
+          <Text
+            style={[styles.statusText, { color: palette.mutedForeground }]}
+          >
             {gatewayStatus === "online"
               ? "Gateway connected"
               : gatewayStatus === "checking"
-                ? "Connecting to gateway"
+                ? "Connecting…"
                 : "Gateway offline"}
           </Text>
         </View>
       </View>
 
+      <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
+        MESSAGES
+      </Text>
       <FlatList
         data={agents}
         keyExtractor={(agent) => agent.id}
@@ -67,56 +119,13 @@ export function AgentPickerScreen() {
           styles.list,
           { paddingBottom: insets.bottom + 18 },
         ]}
-        ListHeaderComponent={
-          <View style={[styles.sectionHeading, { borderBottomColor: palette.border }]}>
-            <Bot size={16} color={palette.mutedForeground} />
-            <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
-              YOUR AGENTS
-            </Text>
-            <Text style={[styles.agentCount, { color: palette.mutedForeground }]}>
-              {agents.length}
-            </Text>
-          </View>
-        }
-        renderItem={({ item }) => {
-          const selected = item.id === activeAgent.id;
-          return (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Chat with ${item.name}`}
-              accessibilityState={{ selected }}
-              onPress={() => chooseAgent(item)}
-              style={[
-                styles.agentRow,
-                {
-                  backgroundColor: palette.card,
-                  borderColor: selected ? palette.brand : palette.border,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.avatar,
-                  { backgroundColor: item.color ?? palette.brand },
-                ]}
-              >
-                <Text style={styles.avatarText}>{item.name.slice(0, 1)}</Text>
-              </View>
-              <View style={styles.agentCopy}>
-                <Text style={[styles.agentName, { color: palette.foreground }]}>
-                  {item.name}
-                </Text>
-                <Text
-                  numberOfLines={2}
-                  style={[styles.agentDescription, { color: palette.mutedForeground }]}
-                >
-                  {item.description || item.role}
-                </Text>
-              </View>
-              {selected ? <Check size={18} color={palette.brand} /> : null}
-            </Pressable>
-          );
-        }}
+        renderItem={({ item }) => (
+          <AgentRow
+            agent={item}
+            palette={palette}
+            onPress={() => chooseAgent(item)}
+          />
+        )}
         ListEmptyComponent={
           <Text style={[styles.empty, { color: palette.mutedForeground }]}>
             No agents are available.
@@ -129,49 +138,79 @@ export function AgentPickerScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  heading: { paddingHorizontal: 20, paddingBottom: 18 },
-  eyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.8 },
-  title: { marginTop: 5, fontSize: 29, fontWeight: "700" },
-  subtitle: { marginTop: 5, fontSize: 14 },
-  connection: {
+  header: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    marginTop: 14,
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingBottom: 10,
   },
-  connectionDot: { width: 7, height: 7, borderRadius: 999 },
-  connectionText: { fontSize: 11, fontWeight: "600" },
-  list: { paddingHorizontal: 14, gap: 9 },
-  sectionHeading: {
-    minHeight: 40,
+  title: {
+    fontSize: 28,
+    fontWeight: "700",
+    letterSpacing: -0.5,
+  },
+  headerStatus: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    borderBottomWidth: 1,
-    marginBottom: 3,
+    gap: 6,
   },
-  sectionLabel: { flex: 1, fontSize: 10, fontWeight: "800", letterSpacing: 1 },
-  agentCount: { fontSize: 11, fontWeight: "700" },
-  agentRow: {
-    minHeight: 78,
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  sectionLabel: {
+    paddingHorizontal: 18,
+    paddingBottom: 6,
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 0.8,
+    textTransform: "uppercase",
+  },
+  list: {
+    paddingHorizontal: 8,
+  },
+  row: {
+    minHeight: 64,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
   },
   avatar: {
-    width: 44,
-    height: 44,
+    width: 46,
+    height: 46,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
+    borderRadius: 23,
   },
-  avatarText: { color: "#fff", fontSize: 18, fontWeight: "800" },
-  agentCopy: { flex: 1 },
-  agentName: { fontSize: 15, fontWeight: "700" },
-  agentDescription: { marginTop: 4, fontSize: 12, lineHeight: 17 },
-  empty: { paddingVertical: 20, textAlign: "center", fontSize: 13 },
+  avatarText: {
+    color: "#ffffff",
+    fontSize: 19,
+    fontWeight: "700",
+  },
+  rowCopy: {
+    flex: 1,
+  },
+  name: {
+    fontSize: 16,
+    fontWeight: "600",
+    letterSpacing: -0.2,
+  },
+  preview: {
+    marginTop: 2,
+    fontSize: 13,
+  },
+  empty: {
+    paddingVertical: 20,
+    textAlign: "center",
+    fontSize: 13,
+  },
 });

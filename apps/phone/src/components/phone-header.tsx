@@ -6,6 +6,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useColorScheme,
   useWindowDimensions,
@@ -17,11 +18,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radio,
+  Search,
 } from "lucide-react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { usePhone, type PhoneAgent } from "@/src/providers/phone-provider";
-import { colors } from "@/src/theme";
+import { colors, displayFont } from "@/src/theme";
 
 export function PhoneHeader({
   onBack,
@@ -33,8 +35,15 @@ export function PhoneHeader({
   const { agents, activeAgent, activeModel, gatewayStatus, selectAgent } =
     usePhone();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [agentSearch, setAgentSearch] = useState("");
   const [slideX] = useState(() => new Animated.Value(-screenWidth));
   const sidebarWidth = Math.min(320, screenWidth - 48);
+  const query = agentSearch.trim().toLowerCase();
+  const visibleAgents = query
+    ? agents.filter((agent) =>
+        `${agent.name} ${agent.role}`.toLowerCase().includes(query),
+      )
+    : agents;
 
   const openSidebar = useCallback(() => {
     slideX.setValue(-sidebarWidth);
@@ -79,9 +88,9 @@ export function PhoneHeader({
             accessibilityHint="Show the agent list"
             onPress={openSidebar}
             hitSlop={6}
-            style={[styles.backButton, { backgroundColor: palette.muted }]}
+            style={[styles.iconButton, { backgroundColor: palette.muted }]}
           >
-            <PanelLeftOpen size={18} color={palette.foreground} />
+            <PanelLeftOpen size={17} color={palette.foreground} />
           </Pressable>
           {onBack ? (
             <Pressable
@@ -89,14 +98,21 @@ export function PhoneHeader({
               accessibilityLabel="Back to agents"
               onPress={onBack}
               hitSlop={8}
-              style={[styles.backButton, { backgroundColor: palette.muted }]}
+              style={[styles.iconButton, { backgroundColor: palette.muted }]}
             >
-              <ArrowLeft size={18} color={palette.foreground} />
+              <ArrowLeft size={17} color={palette.foreground} />
             </Pressable>
           ) : null}
+          <View style={[styles.avatar, { backgroundColor: activeAgent.color ?? palette.bubbleUser }]}>
+            <Text style={styles.avatarText}>{activeAgent.name.slice(0, 1)}</Text>
+          </View>
           <View>
-            <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>MEMO</Text>
-            <Text style={[styles.title, { color: palette.foreground }]}>Chat</Text>
+            <Text style={[styles.contactName, { color: palette.foreground }]}>
+              {activeAgent.name}
+            </Text>
+            <Text style={[styles.contactRole, { color: palette.mutedForeground }]}>
+              {activeAgent.role}
+            </Text>
           </View>
         </View>
         <View style={styles.controls}>
@@ -107,12 +123,6 @@ export function PhoneHeader({
             onPress={openSidebar}
             style={[styles.control, { borderColor: palette.border, backgroundColor: palette.card }]}
           >
-            <View style={[styles.agentMark, { backgroundColor: palette.brand }]}>
-              <Text style={styles.agentMarkText}>{activeAgent.name.slice(0, 1)}</Text>
-            </View>
-            <Text numberOfLines={1} style={[styles.controlText, { color: palette.foreground }]}>
-              {activeAgent.name}
-            </Text>
             <ChevronDown size={14} color={palette.mutedForeground} />
           </Pressable>
           <Pressable
@@ -161,14 +171,14 @@ export function PhoneHeader({
             ]}
           >
             <View style={styles.drawerHeading}>
-              <View>
-                <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>
-                  WORKSPACE
-                </Text>
-                <Text style={[styles.drawerTitle, { color: palette.foreground }]}>
-                  Agents
-                </Text>
-              </View>
+              <Text
+                style={[
+                  styles.drawerTitle,
+                  { color: palette.foreground, fontFamily: displayFont },
+                ]}
+              >
+                Agents
+              </Text>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Collapse agents sidebar"
@@ -179,11 +189,31 @@ export function PhoneHeader({
                 <PanelLeftClose size={18} color={palette.foreground} />
               </Pressable>
             </View>
+            <View
+              style={[
+                styles.searchBox,
+                {
+                  borderColor: palette.border,
+                  backgroundColor: palette.background,
+                },
+              ]}
+            >
+              <Search size={14} color={palette.mutedForeground} />
+              <TextInput
+                value={agentSearch}
+                onChangeText={setAgentSearch}
+                placeholder="Find an agent"
+                placeholderTextColor={palette.mutedForeground}
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={[styles.searchInput, { color: palette.foreground }]}
+              />
+            </View>
             <Text style={[styles.drawerLabel, { color: palette.mutedForeground }]}>
-              {agents.length} available
+              {visibleAgents.length} available
             </Text>
             <FlatList
-              data={agents}
+              data={visibleAgents}
               keyExtractor={(agent) => agent.id}
               contentContainerStyle={styles.agentList}
               renderItem={({ item }) => (
@@ -199,7 +229,7 @@ export function PhoneHeader({
               )}
               ListEmptyComponent={
                 <Text style={[styles.emptyAgents, { color: palette.mutedForeground }]}>
-                  No agents available.
+                  No matching agents
                 </Text>
               }
             />
@@ -229,12 +259,11 @@ function AgentSidebarRow({
       style={[
         styles.agentRow,
         {
-          backgroundColor: selected ? palette.muted : palette.card,
-          borderColor: selected ? palette.brand : palette.border,
+          backgroundColor: selected ? palette.muted : "transparent",
         },
       ]}
     >
-      <View style={[styles.agentMark, styles.drawerAgentMark, { backgroundColor: agent.color ?? palette.brand }]}>
+      <View style={[styles.avatar, styles.drawerAgentMark, { backgroundColor: agent.color ?? palette.bubbleUser }]}>
         <Text style={styles.agentMarkText}>{agent.name.slice(0, 1)}</Text>
       </View>
       <View style={styles.agentCopy}>
@@ -245,7 +274,7 @@ function AgentSidebarRow({
           {agent.description || agent.role}
         </Text>
       </View>
-      {selected ? <Check size={17} color={palette.brand} /> : null}
+      {selected ? <Check size={17} color={palette.bubbleUser} /> : null}
     </Pressable>
   );
 }
@@ -253,7 +282,7 @@ function AgentSidebarRow({
 const styles = StyleSheet.create({
   header: {
     flexDirection: "row",
-    alignItems: "flex-end",
+    alignItems: "center",
     justifyContent: "space-between",
     gap: 10,
     paddingHorizontal: 14,
@@ -264,23 +293,35 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 9,
+    flexShrink: 1,
   },
-  backButton: {
-    width: 36,
-    height: 36,
+  iconButton: {
+    width: 34,
+    height: 34,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 12,
+    borderRadius: 17,
   },
-  eyebrow: {
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1.8,
+  avatar: {
+    width: 38,
+    height: 38,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 19,
   },
-  title: {
-    marginTop: 2,
-    fontSize: 22,
+  avatarText: {
+    color: "#ffffff",
+    fontSize: 16,
     fontWeight: "700",
+  },
+  contactName: {
+    fontSize: 16,
+    fontWeight: "600",
+    letterSpacing: -0.2,
+  },
+  contactRole: {
+    marginTop: 1,
+    fontSize: 12,
   },
   controls: {
     flex: 1,
@@ -296,24 +337,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 7,
-  },
-  agentMark: {
-    width: 20,
-    height: 20,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 7,
-  },
-  agentMarkText: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  controlText: {
-    flexShrink: 1,
-    maxWidth: 130,
-    fontSize: 12,
-    fontWeight: "700",
   },
   modelControl: {
     maxWidth: 170,
@@ -338,12 +361,27 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingBottom: 20,
+    paddingBottom: 14,
   },
   drawerTitle: {
-    marginTop: 3,
-    fontSize: 23,
-    fontWeight: "700",
+    fontSize: 24,
+    fontWeight: "500",
+    letterSpacing: -0.3,
+  },
+  searchBox: {
+    height: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    marginBottom: 12,
+  },
+  searchInput: {
+    flex: 1,
+    padding: 0,
+    fontSize: 13,
   },
   closeButton: {
     width: 36,
@@ -363,19 +401,23 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   agentRow: {
-    minHeight: 64,
+    minHeight: 58,
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
   },
   drawerAgentMark: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+  },
+  agentMarkText: {
+    color: "#ffffff",
+    fontSize: 17,
+    fontWeight: "700",
   },
   agentCopy: {
     flex: 1,

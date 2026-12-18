@@ -8,21 +8,21 @@ import React, {
 import { Box, Text, useApp, useInput, useWindowSize } from "ink";
 import {
   BOT_TOOL_IDS,
+  agentToBot,
   botPrompt,
   CODEX_MODELS,
+  newBotConfig,
   PROVIDER_MODELS,
   findBot,
-  loadBots,
   loadModel,
-  newBotEntry,
   saveModel,
-  upsertBot,
   type Bot,
 } from "./bots";
 import {
   authorizeComposioToolkit,
   checkGateway,
   createAgent,
+  listAgents,
   fetchModelCatalog,
   listComposioConnections,
   listComposioToolkits,
@@ -122,7 +122,7 @@ export default function App() {
   const { columns, rows } = useWindowSize();
   const basePrompt = useRef(loadSystemPrompt()).current;
 
-  const [bots, setBots] = useState<Bot[]>(() => loadBots());
+  const [bots, setBots] = useState<Bot[]>([]);
   const [activeBotName, setActiveBotName] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
@@ -288,9 +288,14 @@ export default function App() {
         void fetchModelCatalog().then((ids) => {
           if (!cancelled) setCatalogModels(ids);
         });
-      }
-      if (ok && !loadBots().some((bot) => bot.enabled)) {
-        setSetupOpen(true);
+        void listAgents()
+          .then((agents) => {
+            if (cancelled) return;
+            const next = agents.map(agentToBot);
+            setBots(next);
+            if (!next.length) setSetupOpen(true);
+          })
+          .catch(() => undefined);
       }
     })();
     return () => {
@@ -874,34 +879,45 @@ export default function App() {
           .split(",")
           .map((app) => app.trim().toLocaleLowerCase())
           .filter(Boolean);
-        const entry = newBotEntry(
-          bot.name,
-          bot.command,
-          bot.instructions,
-          bot.model,
-          apps.length ? apps : ["*"],
-        );
+        const name = bot.name.trim();
+        const model = bot.model.trim();
         try {
-          const agent = await createAgent({
-            name: entry.name,
+          await createAgent({
+            name,
             role: "Bot",
-            instructions: entry.instructions,
+            instructions: bot.instructions,
             color: "var(--primary)",
             cli: "codex",
-            model: entry.model || "gpt-5.6-luna",
+            model: model || "gpt-5.6-luna",
             computerTarget: "host",
+            bot: newBotConfig(
+              name,
+              bot.command,
+              bot.instructions,
+              model,
+              apps.length ? apps : ["*"],
+            ),
           });
-          entry.agentId = agent.id;
-        } catch {
-          // Older gateways or offline — the bot still works in the TUI.
+        } catch (reason) {
+          setActivity({
+            face: ":(",
+            detail:
+              reason instanceof Error
+                ? reason.message
+                : "Could not create the bot.",
+          });
+          return;
         }
-        upsertBot(entry);
-        setBots(loadBots());
+        try {
+          setBots((await listAgents()).map(agentToBot));
+        } catch {
+          // The bot was created; a stale list refreshes on next launch.
+        }
         setSetupOpen(false);
         setFocus("composer");
-        setActiveBotName(entry.name);
+        setActiveBotName(name);
         resetConversation();
-        setActivity({ face: ":)", detail: `Bot "${entry.name}" is ready` });
+        setActivity({ face: ":)", detail: `Bot "${name}" is ready` });
       })();
     },
     [resetConversation],

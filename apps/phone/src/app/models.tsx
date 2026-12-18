@@ -9,7 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Check, Radio } from "lucide-react-native";
 import { usePhone } from "@/src/providers/phone-provider";
-import { colors } from "@/src/theme";
+import { colors, displayFont } from "@/src/theme";
 
 export default function ModelsScreen() {
   const insets = useSafeAreaInsets();
@@ -28,7 +28,7 @@ export default function ModelsScreen() {
         <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>
           PROVIDER
         </Text>
-        <Text style={[styles.title, { color: palette.foreground }]}>Models</Text>
+        <Text style={[styles.title, { color: palette.foreground, fontFamily: displayFont }]}>Models</Text>
       </View>
       <FlatList
         data={models}
@@ -42,13 +42,13 @@ export default function ModelsScreen() {
               style={[
                 styles.modelRow,
                 {
-                  backgroundColor: palette.card,
-                  borderColor: selected ? palette.brand : palette.border,
+                  backgroundColor: selected ? palette.muted : palette.card,
+                  borderColor: palette.border,
                 },
               ]}
             >
-              <View style={[styles.providerIcon, { backgroundColor: palette.muted }]}>
-                <Radio size={16} color={palette.brand} />
+              <View style={[styles.providerIcon, { backgroundColor: palette.bubbleAssistant }]}>
+                <Radio size={16} color={palette.bubbleUser} />
               </View>
               <View style={styles.modelCopy}>
                 <Text style={[styles.modelName, { color: palette.foreground }]}>
@@ -58,7 +58,7 @@ export default function ModelsScreen() {
                   Available model
                 </Text>
               </View>
-              {selected ? <Check size={18} color={palette.brand} /> : null}
+              {selected ? <Check size={18} color={palette.bubbleUser} /> : null}
             </Pressable>
           );
         }}
@@ -71,7 +71,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   heading: { paddingHorizontal: 18, paddingBottom: 14 },
   eyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.8 },
-  title: { marginTop: 3, fontSize: 24, fontWeight: "700" },
+  title: { marginTop: 3, fontSize: 26, fontWeight: "500", letterSpacing: -0.3 },
   list: { paddingHorizontal: 12, paddingBottom: 24, gap: 8 },
   modelRow: {
     minHeight: 68,
@@ -79,15 +79,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 11,
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 12,
     padding: 12,
   },
   providerIcon: {
-    width: 38,
-    height: 38,
+    width: 34,
+    height: 34,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 12,
+    borderRadius: 17,
   },
   modelCopy: { flex: 1 },
   modelName: { fontSize: 14, fontWeight: "700" },

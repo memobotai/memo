@@ -1,7 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { LoaderCircleIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { CreateAgentDialog } from "@/agents/create-agent-dialog";
-import { BotOnboardingDialog } from "@/agents/bot-onboarding-dialog";
 import { useAgents } from "@/agents/agent-provider";
 import { AgentAvatar } from "@/agents/agent-activity";
 import { CreateAgentGroupDialog } from "@/agents/create-agent-group-dialog";
@@ -18,21 +17,16 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
-import { Button } from "@/components/ui/button";
 import { ContextMenu } from "@/components/ui/context-menu";
 import { BotSettingsDialog } from "@/components/bot-settings-dialog";
+import type { AgentProfile } from "@/agents/agent-provider";
 
-type StoredBot = Readonly<{ name: string; enabled: boolean }>;
-
-function BotStatus({
-  agentId,
-  agentName,
-}: Readonly<{ agentId: string; agentName: string }>) {
-  const bot = useBotSettings(agentId, agentName);
-  if (!bot.enabled) return null;
+function BotStatus({ agent }: Readonly<{ agent: AgentProfile }>) {
+  const bot = useBotSettings(agent);
   return (
     <span className="ml-2 rounded-md border border-primary/40 px-1 text-[9px] font-medium text-primary">
-      Bot · {bot.command}
+      /{bot.command}
+      {bot.exposeApi ? " · api" : ""}
     </span>
   );
 }
@@ -52,28 +46,7 @@ export function AgentSidebarSection({
   const { agents, activeAgent, selectAgent, deleteAgent } = useAgents();
   const { groups, activeGroup, selectGroup, clearActiveGroup, deleteGroup } = useAgentGroups();
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [bots, setBots] = useState<readonly StoredBot[] | null>(null);
-  const [botSetupOpen, setBotSetupOpen] = useState(false);
   const [botSettingsAgentId, setBotSettingsAgentId] = useState<string | null>(null);
-
-  useEffect(() => {
-    const list = window.desktopApi?.bots?.list;
-    if (!list) {
-      setBots(null);
-      return;
-    }
-    let active = true;
-    void list()
-      .then((value) => {
-        if (active) setBots(value);
-      })
-      .catch(() => {
-        if (active) setBots([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [botSetupOpen]);
   const visibleAgents = agents.filter((agent) =>
     `${agent.name} ${agent.role}`
       .toLowerCase()
@@ -149,7 +122,7 @@ export function AgentSidebarSection({
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center truncate text-sm font-medium">
                       <span className="truncate">{agent.name}</span>
-                      <BotStatus agentId={agent.id} agentName={agent.name} />
+                      <BotStatus agent={agent} />
                     </span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {agent.role}
@@ -183,28 +156,6 @@ export function AgentSidebarSection({
             </li>
           )}
         </SidebarMenu>
-        {bots !== null && !bots.some((bot) => bot.enabled) && (
-          <div className="mt-3 rounded-md border border-dashed border-brand/40 bg-brand/5 p-3">
-            <p className="font-display text-sm font-medium text-brand">
-              First bot
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-              No bots yet. Turn an agent into a persistent task bot — it will
-              also be available from the command line.
-            </p>
-            <Button
-              size="sm"
-              className="mt-2 h-8 w-full"
-              onClick={() => setBotSetupOpen(true)}
-            >
-              Set up your first bot
-            </Button>
-          </div>
-        )}
-        <BotOnboardingDialog
-          open={botSetupOpen}
-          onOpenChange={setBotSetupOpen}
-        />
         <div className="mt-4 flex items-center justify-between px-2 font-display text-[13px] font-medium text-muted-foreground">
           <span>Groups</span>
           <CreateAgentGroupDialog />

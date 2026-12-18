@@ -9,7 +9,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChevronRight, RefreshCw, Server, Smartphone } from "lucide-react-native";
 import { usePhone } from "@/src/providers/phone-provider";
-import { colors } from "@/src/theme";
+import { colors, displayFont } from "@/src/theme";
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
@@ -31,7 +31,7 @@ export default function SettingsScreen() {
         <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>
           SYSTEM
         </Text>
-        <Text style={[styles.title, { color: palette.foreground }]}>Settings</Text>
+        <Text style={[styles.title, { color: palette.foreground, fontFamily: displayFont }]}>Settings</Text>
       </View>
 
       <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
@@ -39,8 +39,8 @@ export default function SettingsScreen() {
       </Text>
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
         <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: palette.muted }]}>
-            <Server size={17} color={palette.brand} />
+          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
+            <Server size={16} color={palette.bubbleUser} />
           </View>
           <View style={styles.rowCopy}>
             <Text style={[styles.rowTitle, { color: palette.foreground }]}>Memo gateway</Text>
@@ -62,17 +62,17 @@ export default function SettingsScreen() {
           onPress={() => void refresh()}
           style={[styles.actionRow, { borderTopColor: palette.border }]}
         >
-          <RefreshCw size={16} color={palette.brand} />
+          <RefreshCw size={16} color={palette.bubbleUser} />
           <Text style={[styles.actionText, { color: palette.foreground }]}>Refresh connection</Text>
-          <ChevronRight size={16} color={palette.mutedForeground} />
+          <ChevronRight size={16} color={palette.bubbleUser} />
         </Pressable>
       </View>
 
       <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>ACTIVE SESSION</Text>
       <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
         <View style={[styles.summaryRow, { borderBottomColor: palette.border }]}>
-          <View style={[styles.iconBox, { backgroundColor: palette.muted }]}>
-            <Smartphone size={17} color={palette.brand} />
+          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
+            <Smartphone size={16} color={palette.bubbleUser} />
           </View>
           <View style={styles.rowCopy}>
             <Text style={[styles.rowTitle, { color: palette.foreground }]}>Agent</Text>
@@ -82,8 +82,8 @@ export default function SettingsScreen() {
           </View>
         </View>
         <View style={styles.summaryRow}>
-          <View style={[styles.iconBox, { backgroundColor: palette.muted }]}>
-            <Server size={17} color={palette.brand} />
+          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
+            <Server size={16} color={palette.bubbleUser} />
           </View>
           <View style={styles.rowCopy}>
             <Text style={[styles.rowTitle, { color: palette.foreground }]}>Model</Text>
@@ -100,7 +100,7 @@ export default function SettingsScreen() {
 const styles = StyleSheet.create({
   heading: { paddingHorizontal: 6, paddingBottom: 18 },
   eyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.8 },
-  title: { marginTop: 3, fontSize: 24, fontWeight: "700" },
+  title: { marginTop: 3, fontSize: 26, fontWeight: "500", letterSpacing: -0.3 },
   sectionLabel: {
     marginBottom: 7,
     paddingHorizontal: 6,
@@ -110,7 +110,7 @@ const styles = StyleSheet.create({
   },
   card: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 12,
     marginBottom: 22,
     overflow: "hidden",
   },
@@ -122,11 +122,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   iconBox: {
-    width: 38,
-    height: 38,
+    width: 32,
+    height: 32,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 12,
+    borderRadius: 16,
   },
   rowCopy: { flex: 1 },
   rowTitle: { fontSize: 14, fontWeight: "700" },

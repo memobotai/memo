@@ -365,10 +365,8 @@ const ComposerPermissionMode: FC = () => {
   const rootRef = useRef<HTMLDivElement>(null);
   const key = threadModelKey(activeAgent.id, threadId);
   const saved = selections[key];
-  const botSettings = getBotSettings(activeAgent.id, activeAgent.name);
-  const fallback: PermissionMode = botSettings.enabled
-    ? botSettings.permissionMode
-    : "always_ask";
+  const botSettings = getBotSettings(activeAgent);
+  const fallback: PermissionMode = botSettings.permissionMode;
   const current = saved?.permissionMode ?? fallback;
   const active =
     PERMISSION_MODES.find((mode) => mode.id === current) ??

@@ -5,6 +5,7 @@
   "dependencies": {
     "@assistant-ui/react-native": "^0.1.52",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "axios": "^1.22.0",
     "expo": "~58.1.1",
     "expo-constants": "~58.0.16",
     "expo-linking": "~58.0.17",
@@ -26,8 +27,8 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "ios": "expo run:ios",
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit"

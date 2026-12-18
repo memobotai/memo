@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { create } from "axios";
 import {
   createContext,
   useCallback,
@@ -63,33 +64,44 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const refresh = useCallback(async () => {
     setGatewayStatus("checking");
+    const client = create({
+      baseURL: gatewayUrl,
+      timeout: 8000,
+      validateStatus: () => true,
+    });
 
     try {
       const [healthResponse, agentsResponse, modelsResponse] =
         await Promise.all([
-          fetch(`${gatewayUrl}/health/readiness`),
-          fetch(`${gatewayUrl}/v1/agents`),
-          fetch(`${gatewayUrl}/v1/models`),
+          client.get("/health/readiness"),
+          client.get("/v1/agents"),
+          client.get("/v1/models"),
         ]);
 
-      setGatewayStatus(healthResponse.ok ? "online" : "offline");
+      setGatewayStatus(
+        healthResponse.status >= 200 && healthResponse.status < 300
+          ? "online"
+          : "offline",
+      );
 
-      if (agentsResponse.ok) {
-        const payload = (await agentsResponse.json()) as {
+      if (agentsResponse.status >= 200 && agentsResponse.status < 300) {
+        const agentPayload = agentsResponse.data as {
           data?: readonly PhoneAgent[];
         };
-        if (payload.data?.length) setAgents(payload.data);
+        if (agentPayload.data?.length) setAgents(agentPayload.data);
       }
 
-      if (modelsResponse.ok) {
-        const payload = (await modelsResponse.json()) as {
+      if (modelsResponse.status >= 200 && modelsResponse.status < 300) {
+        const modelPayload = modelsResponse.data as {
           data?: readonly { id?: unknown }[];
         };
-        const catalog = (payload.data ?? [])
+        const catalog = (modelPayload.data ?? [])
           .map((item) => (typeof item.id === "string" ? item.id : ""))
           .filter((id) => id.length > 0);
         setModels((current) =>
-          catalog.length ? Array.from(new Set([...catalog, ...current])) : current,
+          catalog.length
+            ? Array.from(new Set([...catalog, ...current]))
+            : current,
         );
       }
     } catch {
@@ -116,10 +128,18 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
     };
   }, [refresh]);
 
-  const selectAgent = useCallback((agentId: string) => {
-    setActiveAgentId(agentId);
-    void AsyncStorage.setItem(AGENT_KEY, agentId);
-  }, []);
+  const selectAgent = useCallback(
+    (agentId: string) => {
+      setActiveAgentId(agentId);
+      const agent = agents.find((item) => item.id === agentId);
+      if (agent?.model) {
+        setActiveModel(agent.model);
+        void AsyncStorage.setItem(MODEL_KEY, agent.model);
+      }
+      void AsyncStorage.setItem(AGENT_KEY, agentId);
+    },
+    [agents],
+  );
 
   const selectModel = useCallback((model: string) => {
     setActiveModel(model);
