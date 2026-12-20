@@ -298,6 +298,19 @@ export default function Titlebar({
 }>) {
   const { activeAgent } = useAgents();
   const [online, setOnline] = useState(false);
+  const [nativeFrame, setNativeFrame] = useState(
+    () => window.desktopApi.windowControls.getTitlebarModeSync() === "native",
+  );
+
+  useEffect(() => {
+    let active = true;
+    void window.desktopApi.windowControls.getTitlebarMode().then((mode) => {
+      if (active) setNativeFrame(mode === "native");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -326,7 +339,7 @@ export default function Titlebar({
 
   return (
     <>
-      {window.desktopApi.platform !== "darwin" && (
+      {!nativeFrame && window.desktopApi.platform !== "darwin" && (
         <div className="liquid-titlebar drag fixed top-0 right-3 z-50 flex h-8 items-center justify-end bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
           <div className="no-drag flex h-7 items-center gap-1 rounded-[8px] bg-card px-1">
             <button
@@ -353,7 +366,7 @@ export default function Titlebar({
           </div>
         </div>
       )}
-      <header className="liquid-titlebar drag fixed top-8 right-3 z-50 flex h-12 items-center justify-center rounded-t-[8px] bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
+      <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center rounded-t-[8px] bg-sidebar text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
         <div className="no-drag flex h-full w-full items-center justify-center gap-2 rounded-[8px] bg-card p-1">
         <AgentThreadPicker online={online} />
         {onModelToggle ? (

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ChevronLeftIcon, PlusIcon, SparklesIcon } from "lucide-react";
 import {
   AGENT_TEXTAREA_CLASS,
@@ -8,7 +8,7 @@ import {
 } from "@/agents/agent-wizard-ui";
 import { AGENT_PRESETS, type AgentPreset } from "@/agents/agent-presets";
 import { AGENT_STYLES } from "@/agents/agent-personality";
-import { useAgents } from "@/agents/agent-provider";
+import { useAgents, type AgentProfile } from "@/agents/agent-provider";
 import { CLI_OPTIONS, type CLIBackendId } from "@/agents/cli-options";
 import { useRuntimeModels } from "@/agents/runtime-models";
 import { DEFAULT_AGENT_COLOR, moderatedAgentColor } from "@/agents/agent-color";
@@ -30,8 +30,15 @@ import { MascotAvatar } from "@/agents/mascot-body";
 
 export function CreateAgentDialog({
   onboarding = false,
-}: Readonly<{ onboarding?: boolean }>) {
-  const { createAgent } = useAgents();
+  agent = null,
+  onClose,
+}: Readonly<{
+  onboarding?: boolean;
+  agent?: AgentProfile | null;
+  onClose?: () => void;
+}>) {
+  const { createAgent, updateAgent } = useAgents();
+  const editing = agent !== null;
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [presetId, setPresetId] = useState("general");
@@ -78,6 +85,25 @@ export function CreateAgentDialog({
     setBody(DEFAULT_MASCOT_BODY);
     setError("");
   };
+  useEffect(() => {
+    if (!agent) return;
+    setStep(0);
+    setPresetId("custom");
+    setStyle(agent.style);
+    setName(agent.name);
+    setRole(agent.role);
+    setDescription(agent.description);
+    setSoul(agent.soul);
+    setInstructions(agent.instructions);
+    setColor(agent.color);
+    setCli(agent.cli);
+    setModel(agent.model);
+    setComposioEnabled(agent.composioEnabled);
+    setComputerTarget(agent.computerTarget);
+    setComposioToolkits([...agent.composioToolkits]);
+    setBody(agent.body);
+    setError("");
+  }, [agent]);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submitting.current) return;
@@ -100,27 +126,52 @@ export function CreateAgentDialog({
     setSaving(true);
     setError("");
     try {
-      await createAgent({
-        name: name.trim(),
-        role: role.trim(),
-        description: description.trim(),
-        style,
-        soul: soul.trim(),
-        instructions: instructions.trim(),
-        cli,
-        model: model.trim(),
-        color,
-        composioEnabled,
-        composioUserId: "",
-        composioToolkits,
-        computerTarget,
-        body,
-      });
-      setOpen(false);
-      reset();
+      if (editing && agent) {
+        await updateAgent(agent.id, {
+          name: name.trim(),
+          role: role.trim(),
+          description: description.trim(),
+          style,
+          soul: soul.trim(),
+          instructions: instructions.trim(),
+          cli,
+          model: model.trim(),
+          color,
+          composioEnabled,
+          composioUserId: agent.composioUserId,
+          composioToolkits,
+          computerTarget,
+          body,
+          bot: agent.bot,
+        });
+        onClose?.();
+      } else {
+        await createAgent({
+          name: name.trim(),
+          role: role.trim(),
+          description: description.trim(),
+          style,
+          soul: soul.trim(),
+          instructions: instructions.trim(),
+          cli,
+          model: model.trim(),
+          color,
+          composioEnabled,
+          composioUserId: "",
+          composioToolkits,
+          computerTarget,
+          body,
+        });
+        setOpen(false);
+        reset();
+      }
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Could not create agent.",
+        reason instanceof Error
+          ? reason.message
+          : editing
+            ? "Could not save changes."
+            : "Could not create agent.",
       );
     } finally {
       submitting.current = false;
@@ -135,12 +186,17 @@ export function CreateAgentDialog({
 
   return (
     <Dialog
-      open={onboarding || open}
+      open={onboarding || editing || open}
       onOpenChange={(value) => {
-        if (!onboarding && !saving) setOpen(value);
+        if (onboarding) return;
+        if (editing) {
+          if (!value && !saving) onClose?.();
+          return;
+        }
+        if (!saving) setOpen(value);
       }}
     >
-      {!onboarding && (
+      {!onboarding && !editing && (
         <DialogTrigger
           render={
             <Button
@@ -163,11 +219,16 @@ export function CreateAgentDialog({
             <SparklesIcon className="size-4" />
           </div>
           <DialogTitle>
-            {onboarding ? "Meet your first agent" : "Create an agent"}
+            {editing
+              ? `Edit ${agent.name}`
+              : onboarding
+                ? "Meet your first agent"
+                : "Create an agent"}
           </DialogTitle>
           <DialogDescription>
-            Give your agent a purpose, a personality, and a soul. Everything you
-            choose is saved with its profile.
+            {editing
+              ? "Update your agent's profile. Changes are saved with its profile."
+              : "Give your agent a purpose, a personality, and a soul. Everything you choose is saved with its profile."}
           </DialogDescription>
         </DialogHeader>
         <AgentWizardProgress step={step} />
@@ -502,7 +563,12 @@ export function CreateAgentDialog({
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => setOpen(false)}
+                  disabled={saving}
+                  onClick={() => {
+                    if (saving) return
+                    if (editing) onClose?.()
+                    else setOpen(false)
+                  }}
                 >
                   Cancel
                 </Button>
@@ -510,9 +576,13 @@ export function CreateAgentDialog({
             )}
             <Button type="submit" disabled={saving || invalidStep}>
               {saving
-                ? "Creating…"
+                ? editing
+                  ? "Saving…"
+                  : "Creating…"
                 : step === AGENT_WIZARD_STEPS.length - 1
-                  ? "Create agent"
+                  ? editing
+                    ? "Save changes"
+                    : "Create agent"
                   : "Continue"}
             </Button>
           </DialogFooter>

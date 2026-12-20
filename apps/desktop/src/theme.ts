@@ -2,22 +2,49 @@ export type ThemePreference =
   | "system"
   | "catppuccin"
   | "tokyonight"
+  | "nord"
+  | "gruvbox"
+  | "solarized"
   | "light"
   | "dark"
   | "latte"
   | "mocha"
   | "tokyonight-day"
-  | "tokyonight-night";
+  | "tokyonight-night"
+  | "nord-dark"
+  | "nord-light"
+  | "gruvbox-dark"
+  | "gruvbox-light"
+  | "solarized-dark"
+  | "solarized-light";
 
 export type ResolvedTheme = Exclude<
   ThemePreference,
-  "system" | "catppuccin" | "tokyonight"
+  "system" | "catppuccin" | "tokyonight" | "nord" | "gruvbox" | "solarized"
 >;
 
 export const THEME_STORAGE_KEY = "memo.theme";
 
-const THEME_CLASSES = ["theme-latte", "theme-mocha", "theme-tokyonight-day", "theme-tokyonight-night"];
-const DARK_THEMES: readonly ResolvedTheme[] = ["dark", "mocha", "tokyonight-night"];
+const THEME_CLASSES = [
+  "theme-latte",
+  "theme-mocha",
+  "theme-tokyonight-day",
+  "theme-tokyonight-night",
+  "theme-nord-dark",
+  "theme-nord-light",
+  "theme-gruvbox-dark",
+  "theme-gruvbox-light",
+  "theme-solarized-dark",
+  "theme-solarized-light",
+];
+const DARK_THEMES: readonly ResolvedTheme[] = [
+  "dark",
+  "mocha",
+  "tokyonight-night",
+  "nord-dark",
+  "gruvbox-dark",
+  "solarized-dark",
+];
 
 export function resolveTheme(
   preference: ThemePreference,
@@ -25,6 +52,9 @@ export function resolveTheme(
 ): ResolvedTheme {
   if (preference === "catppuccin") return prefersDark ? "mocha" : "latte";
   if (preference === "tokyonight") return prefersDark ? "tokyonight-night" : "tokyonight-day";
+  if (preference === "nord") return prefersDark ? "nord-dark" : "nord-light";
+  if (preference === "gruvbox") return prefersDark ? "gruvbox-dark" : "gruvbox-light";
+  if (preference === "solarized") return prefersDark ? "solarized-dark" : "solarized-light";
   if (preference !== "system") return preference;
   return prefersDark ? "dark" : "light";
 }
@@ -38,7 +68,16 @@ export function getThemePreference(): ThemePreference {
     stored === "latte" ||
     stored === "mocha" ||
     stored === "tokyonight-day" ||
-    stored === "tokyonight-night"
+    stored === "tokyonight-night" ||
+    stored === "nord" ||
+    stored === "gruvbox" ||
+    stored === "solarized" ||
+    stored === "nord-dark" ||
+    stored === "nord-light" ||
+    stored === "gruvbox-dark" ||
+    stored === "gruvbox-light" ||
+    stored === "solarized-dark" ||
+    stored === "solarized-light"
     ? stored
     : "system";
 }

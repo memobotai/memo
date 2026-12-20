@@ -30,10 +30,14 @@ export function SettingsDialog({
   label = "Settings",
   initialSection = "general",
   icon = "settings",
+  open,
+  onOpenChange,
 }: Readonly<{
   label?: string;
   initialSection?: "general" | "apps";
   icon?: "settings" | "apps";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }>) {
   const [section, setSection] = useState<
     "general" | "appearance" | "updates" | "workspace" | "computer" | "vps" | "agents" | "keys" | "apps"
@@ -50,7 +54,7 @@ export function SettingsDialog({
   ];
   const TriggerIcon = icon === "apps" ? AppWindowIcon : SettingsIcon;
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger
         render={
           <Button

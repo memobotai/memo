@@ -51,6 +51,8 @@ type AgentContextValue = Readonly<{
   activeAgent: AgentProfile;
   selectAgent: (id: string) => void;
   createAgent: (agent: NewAgent) => Promise<void>;
+  updateAgent: (id: string, agent: NewAgent) => Promise<void>;
+  duplicateAgent: (id: string) => Promise<void>;
   deleteAgent: (id: string) => Promise<void>;
   updateAgentComputer: (
     id: string,
@@ -328,6 +330,52 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     [agents, persist, selectAgent],
   );
 
+  const updateAgent = useCallback(
+    async (id: string, agent: NewAgent) => {
+      const { body, ...changes } = agent;
+      const updated = migrateAgent(
+        await window.desktopApi.agents.update(id, changes),
+      );
+      if (!updated) throw new Error("The gateway returned an invalid agent.");
+      persist(
+        agents.map((item) =>
+          item.id === id ? { ...updated, body } : item,
+        ),
+      );
+    },
+    [agents, persist],
+  );
+
+  const duplicateAgent = useCallback(
+    async (id: string) => {
+      const source =
+        agents.find((agent) => agent.id === id) ??
+        (id === DEFAULT_AGENT.id ? builtInAgent : undefined);
+      if (!source) return;
+      const profiles = [builtInAgent, ...agents];
+      const commands = new Set(
+        profiles.map((agent) => getBotSettings(agent).command),
+      );
+      const names = new Set(
+        profiles.map((agent) => agent.name.trim().toLowerCase()),
+      );
+      const baseCommand = getBotSettings(source).command;
+      let command = `${baseCommand}-copy`;
+      for (let index = 2; commands.has(command); index += 1) {
+        command = `${baseCommand}-copy-${index}`;
+      }
+      let name = `${source.name} copy`;
+      while (names.has(name.toLowerCase())) name = `${name} copy`;
+      const { id: _id, builtIn: _builtIn, ...profile } = source;
+      await createAgent({
+        ...profile,
+        name,
+        bot: { ...getBotSettings(source), command },
+      });
+    },
+    [agents, builtInAgent, createAgent],
+  );
+
   const deleteAgent = useCallback(
     async (id: string) => {
       const profile = agents.find((agent) => agent.id === id);
@@ -459,6 +507,8 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       reload,
       selectAgent,
       createAgent,
+      updateAgent,
+      duplicateAgent,
       deleteAgent,
       updateAgentComputer,
       updateAgentModel,
@@ -476,6 +526,8 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       reload,
       selectAgent,
       createAgent,
+      updateAgent,
+      duplicateAgent,
       deleteAgent,
       updateAgentComputer,
       updateAgentModel,

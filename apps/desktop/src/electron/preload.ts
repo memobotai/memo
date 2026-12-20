@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld("desktopApi", {
     toggleMaximize: () => ipcRenderer.send("window:toggle-maximize"),
     close: () => ipcRenderer.send("window:close"),
     getTitlebarMode: () => ipcRenderer.invoke("window:titlebar-mode"),
+    getTitlebarModeSync: () => ipcRenderer.sendSync("window:titlebar-mode-sync"),
     setTitlebarMode: (mode: "custom" | "native") => ipcRenderer.invoke("window:set-titlebar-mode", mode),
   },
   streamChat: (
@@ -72,15 +73,8 @@ contextBridge.exposeInMainWorld("desktopApi", {
       ipcRenderer.invoke("agents:uninstall", backendId),
     create: (agent: unknown) => ipcRenderer.invoke("agents:create", agent),
     delete: (agentId: string) => ipcRenderer.invoke("agents:delete", agentId),
-    update: (
-      agentId: string,
-      changes: {
-        computerTarget?: "host" | "local_vm" | "vps";
-        cli?: string;
-        model?: string;
-        color?: string;
-      },
-    ) => ipcRenderer.invoke("agents:update", agentId, changes),
+    update: (agentId: string, changes: Record<string, unknown>) =>
+      ipcRenderer.invoke("agents:update", agentId, changes),
   },
   onPermissionRequest: (onRequest: (request: unknown) => void) => {
     const listener = (_event: Electron.IpcRendererEvent, request: unknown) =>

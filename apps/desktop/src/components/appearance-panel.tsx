@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   CheckIcon,
+  CoffeeIcon,
   LaptopIcon,
   MoonIcon,
   PaletteIcon,
+  SnowflakeIcon,
   SunIcon,
+  SunriseIcon,
 } from "lucide-react";
 import {
   getThemePreference,
@@ -18,6 +21,9 @@ const choices = [
   { id: "dark" as const, label: "Dark", description: "Use the dark theme", icon: MoonIcon },
   { id: "catppuccin" as const, label: "Catppuccin", description: "Mocha in dark mode · Latte in light mode", icon: PaletteIcon },
   { id: "tokyonight" as const, label: "TokyoNight", description: "Night in dark mode · Day in light mode", icon: MoonIcon },
+  { id: "nord" as const, label: "Nord", description: "Nord in dark mode · Nord Light in light mode", icon: SnowflakeIcon },
+  { id: "gruvbox" as const, label: "Gruvbox", description: "Gruvbox Dark in dark mode · Gruvbox Light in light mode", icon: CoffeeIcon },
+  { id: "solarized" as const, label: "Solarized", description: "Solarized Dark in dark mode · Solarized Light in light mode", icon: SunriseIcon },
 ];
 
 export function AppearancePanel() {

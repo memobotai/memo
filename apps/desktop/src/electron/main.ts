@@ -57,11 +57,14 @@ ipcMain.on("window:close", (event) =>
   BrowserWindow.fromWebContents(event.sender)?.hide(),
 );
 ipcMain.handle("window:titlebar-mode", () => loadTitlebarMode());
+ipcMain.on("window:titlebar-mode-sync", (event) => {
+  event.returnValue = loadTitlebarMode();
+});
 ipcMain.handle("window:set-titlebar-mode", (_event, mode: "custom" | "native") => {
   if (mode !== "custom" && mode !== "native") throw new Error("Invalid titlebar mode");
   saveTitlebarMode(mode);
   app.relaunch();
-  app.exit(0);
+  app.quit();
 });
 
 // Register env:get handler before window creation

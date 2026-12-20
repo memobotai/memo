@@ -17,6 +17,7 @@ declare global {
         toggleMaximize(): void;
         close(): void;
         getTitlebarMode(): Promise<"custom" | "native">;
+        getTitlebarModeSync(): "custom" | "native";
         setTitlebarMode(mode: "custom" | "native"): Promise<void>;
       };
       streamChat(
@@ -65,16 +66,7 @@ declare global {
         }>;
         create(agent: NewAgentData): Promise<AgentProfileData>;
         delete(agentId: string): Promise<void>;
-        update(
-          agentId: string,
-          changes: {
-            computerTarget?: "host" | "local_vm" | "vps";
-            cli?: string;
-            model?: string;
-            color?: string;
-            bot?: Record<string, unknown>;
-          },
-        ): Promise<AgentProfileData>;
+        update(agentId: string, changes: Partial<NewAgentData>): Promise<AgentProfileData>;
       };
       onPermissionRequest(
         onRequest: (request: PermissionRequest) => void,

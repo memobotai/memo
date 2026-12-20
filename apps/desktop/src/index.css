@@ -103,3 +103,77 @@
 @import "./styles/components.css";
 @import "./styles/base.css";
 @import "./styles/palettes.css";
+
+/* Mascot avatar animations: a gentle idle bob, a quick wiggle on hover,
+   blinking eyes and a soft smile pulse. Blink/smile delays are set per
+   avatar via --mascot-blink-delay / --mascot-smile-delay so instances
+   do not all move in sync. */
+@keyframes mascot-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(-1.5deg);
+  }
+}
+@keyframes mascot-wiggle {
+  0%,
+  100% {
+    transform: rotate(0deg) translateY(0);
+  }
+  25% {
+    transform: rotate(-7deg) translateY(-3px);
+  }
+  75% {
+    transform: rotate(7deg) translateY(-3px);
+  }
+}
+@keyframes mascot-blink {
+  0%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.08);
+  }
+}
+@keyframes mascot-smile {
+  0%,
+  86%,
+  100% {
+    transform: scaleX(1);
+  }
+  93% {
+    transform: scaleX(1.14);
+  }
+}
+.mascot-avatar .mascot-float {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-float 3.4s ease-in-out infinite;
+}
+.mascot-avatar .mascot-eye {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 4.8s infinite;
+  animation-delay: var(--mascot-blink-delay, 0ms);
+}
+.mascot-avatar .mascot-smile {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-smile 5.2s ease-in-out infinite;
+  animation-delay: var(--mascot-smile-delay, 0ms);
+}
+.mascot-avatar:hover .mascot-float {
+  animation: mascot-wiggle 0.6s ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-avatar .mascot-float,
+  .mascot-avatar .mascot-eye,
+  .mascot-avatar .mascot-smile,
+  .mascot-avatar:hover .mascot-float {
+    animation: none;
+  }
+}

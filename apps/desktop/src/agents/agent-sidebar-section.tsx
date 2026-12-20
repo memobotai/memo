@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LoaderCircleIcon, Trash2Icon, UsersIcon } from "lucide-react";
 import { CreateAgentDialog } from "@/agents/create-agent-dialog";
 import { useAgents } from "@/agents/agent-provider";
+import type { AgentProfile } from "@/agents/agent-provider";
 import { AgentAvatar } from "@/agents/agent-activity";
 import { CreateAgentGroupDialog } from "@/agents/create-agent-group-dialog";
 import { EditAgentGroupDialog } from "@/agents/edit-agent-group-dialog";
@@ -19,7 +20,6 @@ import {
 } from "@/components/ui/sidebar";
 import { ContextMenu } from "@/components/ui/context-menu";
 import { BotSettingsDialog } from "@/components/bot-settings-dialog";
-import type { AgentProfile } from "@/agents/agent-provider";
 
 function BotStatus({ agent }: Readonly<{ agent: AgentProfile }>) {
   const bot = useBotSettings(agent);
@@ -43,10 +43,12 @@ function WorkspaceStatusBadge({ scope }: Readonly<{ scope: string }>) {
 export function AgentSidebarSection({
   search = "",
 }: Readonly<{ search?: string }>) {
-  const { agents, activeAgent, selectAgent, deleteAgent } = useAgents();
+  const { agents, activeAgent, selectAgent, deleteAgent, duplicateAgent } =
+    useAgents();
   const { groups, activeGroup, selectGroup, clearActiveGroup, deleteGroup } = useAgentGroups();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [botSettingsAgentId, setBotSettingsAgentId] = useState<string | null>(null);
+  const [editingAgent, setEditingAgent] = useState<AgentProfile | null>(null);
   const visibleAgents = agents.filter((agent) =>
     `${agent.name} ${agent.role}`
       .toLowerCase()
@@ -86,7 +88,13 @@ export function AgentSidebarSection({
                 items={[
                   {
                     label: "Edit settings",
-                    onClick: () => chooseAgent(agent.id),
+                    onClick: () => {
+                      if (agent.builtIn) {
+                        setBotSettingsAgentId(agent.id);
+                      } else {
+                        setEditingAgent(agent);
+                      }
+                    },
                   },
                   {
                     label: "Bot settings",
@@ -94,9 +102,14 @@ export function AgentSidebarSection({
                   },
                   {
                     label: "Duplicate",
-                    onClick: () => {
-                      console.log("Duplicate agent:", agent.id);
-                    },
+                    onClick: () =>
+                      void duplicateAgent(agent.id).catch((reason: unknown) =>
+                        window.alert(
+                          reason instanceof Error
+                            ? reason.message
+                            : "Could not duplicate the agent.",
+                        ),
+                      ),
                   },
                   {
                     label: "Delete",
@@ -207,6 +220,12 @@ export function AgentSidebarSection({
         <BotSettingsDialog
           agentId={botSettingsAgentId}
           onClose={() => setBotSettingsAgentId(null)}
+        />
+      )}
+      {editingAgent && (
+        <CreateAgentDialog
+          agent={editingAgent}
+          onClose={() => setEditingAgent(null)}
         />
       )}
     </SidebarGroup>

@@ -15,7 +15,7 @@ import { MASCOT_BODIES } from "@/agents/mascot-bodies";
 import { MascotAvatar } from "@/agents/mascot-body";
 
 export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {
-  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot } =
+  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, duplicateAgent, deleteAgent } =
     useAgents();
   const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
   const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
@@ -99,17 +99,29 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
                   },
                   {
                     label: "Duplicate",
-                    onClick: () => {
-                      // Duplicate logic would go here
-                      console.log("Duplicate bot:", agent.id);
-                    },
+                    onClick: () =>
+                      void duplicateAgent(agent.id).catch((reason: unknown) =>
+                        window.alert(
+                          reason instanceof Error
+                            ? reason.message
+                            : "Could not duplicate the agent.",
+                        ),
+                      ),
                   },
                   {
                     label: "Delete",
                     onClick: () => {
-                      // Delete logic would go here
-                      console.log("Delete bot:", agent.id);
+                      if (window.confirm(`Are you sure you want to delete "${agent.name}"?`)) {
+                        void deleteAgent(agent.id).catch((reason: unknown) =>
+                          window.alert(
+                            reason instanceof Error
+                              ? reason.message
+                              : "Could not delete the agent.",
+                          ),
+                        );
+                      }
                     },
+                    disabled: agent.builtIn,
                     destructive: true,
                   },
                 ]}

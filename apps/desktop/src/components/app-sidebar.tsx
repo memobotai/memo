@@ -97,6 +97,7 @@ export function SidebarChromeProvider({ children }: { children: ReactNode }) {
 
 export function AppSidebar() {
   const [search, setSearch] = useState("");
+  const [settingsDialog, setSettingsDialog] = useState<"settings" | "apps" | null>(null);
   const { width, collapsed, toggleCollapsed, onResizePointerDown } = useContext(SidebarChromeContext) ?? {
     width: DEFAULT_SIDEBAR_WIDTH,
     collapsed: false,
@@ -146,8 +147,17 @@ export function AppSidebar() {
             <div className="no-drag mt-auto px-2 pb-2">
               {!collapsed && (
                 <>
-                  <SettingsDialog label="Connections" initialSection="apps" icon="apps"/>
-                  <SettingsDialog />
+                  <SettingsDialog
+                    label="Connections"
+                    initialSection="apps"
+                    icon="apps"
+                    open={settingsDialog === "apps"}
+                    onOpenChange={(open) => setSettingsDialog(open ? "apps" : null)}
+                  />
+                  <SettingsDialog
+                    open={settingsDialog === "settings"}
+                    onOpenChange={(open) => setSettingsDialog(open ? "settings" : null)}
+                  />
                 </>
               )}
             </div>
