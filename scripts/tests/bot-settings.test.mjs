@@ -7,7 +7,11 @@ const panel = readFileSync(
   "apps/desktop/src/components/bot-settings-panel.tsx",
   "utf8",
 );
-const store = readFileSync("apps/desktop/src/electron/bot-store.ts", "utf8");
+const agentProvider = readFileSync(
+  "apps/desktop/src/agents/agent-provider.tsx",
+  "utf8",
+);
+const agentStore = readFileSync("utils/gateway/agents.py", "utf8");
 const settings = readFileSync(
   "apps/desktop/src/agents/bot-settings.ts",
   "utf8",
@@ -16,15 +20,16 @@ const chatApi = readFileSync("apps/desktop/src/electron/chat-api.ts", "utf8");
 
 test("enabled bot settings reach the agent system prompt", () => {
   const prompt = botSystemPrompt({
-    enabled: true,
     name: "Builder",
-    command: "builder",
-    instructions: "Keep tasks moving.",
-    allowedTools: ["browser", "computer"],
-    permissionMode: "approve_for_me",
-    allowedComposioTools: ["GITHUB_CREATE_ISSUE"],
-    allowedComposioApps: ["github"],
-    allowedMcpServers: ["github"],
+    bot: {
+      command: "builder",
+      instructions: "Keep tasks moving.",
+      allowedTools: ["browser", "computer"],
+      permissionMode: "approve_for_me",
+      allowedComposioTools: ["GITHUB_CREATE_ISSUE"],
+      allowedComposioApps: ["github"],
+      allowedMcpServers: ["github"],
+    },
   });
   assert.match(prompt, /\/builder/);
   assert.match(prompt, /Builder/);
@@ -35,35 +40,25 @@ test("enabled bot settings reach the agent system prompt", () => {
   assert.match(prompt, /github/);
 });
 
-test("disabled bot settings leave the normal agent prompt unchanged", () => {
-  assert.equal(
-    botSystemPrompt({
-      enabled: false,
-      name: "Builder",
-      command: "builder",
-      instructions: "Keep tasks moving.",
-      allowedTools: [],
-      permissionMode: "always_ask",
-      allowedComposioTools: [],
-      allowedComposioApps: [],
-      allowedMcpServers: [],
-    }),
-    "",
-  );
+test("agents without stored bot settings get the default bot prompt", () => {
+  const prompt = botSystemPrompt({ name: "Builder" });
+  assert.match(prompt, /Memo bot mode is enabled/);
+  assert.match(prompt, /\/builder/);
+  assert.match(prompt, /persistent task bot/);
 });
 
-test("bot settings manage names and mirror bots for the CLI", () => {
-  assert.match(panel, /aria-label="Bot name"/);
-  assert.match(panel, /\/bot &quot;/);
+test("bot settings expose controls and persist on the agent record", () => {
+  assert.match(panel, /\/\{settings\.command\}/);
   assert.match(panel, /Bots/);
-  assert.match(store, /\.memo.*bots\.json/s);
-  assert.match(store, /A bot named/);
+  assert.match(panel, /RuntimeModelPicker/);
   assert.match(panel, /Tool access/);
   assert.match(panel, /Permissions/);
   assert.match(panel, /Allowed Composio tools/);
   assert.match(panel, /Connected apps/);
   assert.match(panel, /getComposioConnections/);
   assert.match(panel, /Allowed MCP servers/);
+  assert.match(agentProvider, /agents\.update\(id, \{ bot \}\)/);
+  assert.match(agentStore, /result\["bot"\] = normalize_bot_config/);
   assert.match(chatApi, /memo_sign_in_url/);
   assert.match(chatApi, /shell\.openExternal/);
   for (const tool of ["Browser", "Computer control", "Connected apps"]) {

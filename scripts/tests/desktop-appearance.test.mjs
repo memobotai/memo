@@ -26,7 +26,7 @@ test("desktop keeps one shared radius with a warm editorial voice", () => {
   assert.doesNotMatch(styles, /border-radius:\s*0\.2rem/);
   assert.match(styles, /--font-display:/);
   assert.match(themeStyles, /--brand:\s*#/);
-  assert.match(thread, /What are we working on\?/);
+  assert.match(thread, /What can I help you with today\?/);
   assert.match(thread, /Ask Memo anything/);
   assert.match(thread, /font-display/);
   assert.match(sidebar, /border-brand\/45/);

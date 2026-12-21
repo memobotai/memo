@@ -56,7 +56,11 @@ class GatewayServiceTests(TestCase):
                 patch("utils.gateway.service.Path.home", return_value=home),
                 patch("utils.gateway.service._project_root", return_value=home / "app"),
                 patch("utils.gateway.service.sys.executable", "/venv/bin/python"),
-                patch("utils.gateway.service.os.getuid", return_value=501),
+                patch(
+                    "utils.gateway.service.os.getuid",
+                    return_value=501,
+                    create=True,
+                ),
                 patch(
                     "utils.gateway.service.subprocess.run",
                     return_value=subprocess.CompletedProcess([], 0, "", ""),
