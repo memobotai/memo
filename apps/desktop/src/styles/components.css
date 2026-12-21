@@ -189,5 +189,98 @@
   .chat-scrollbar::-webkit-scrollbar-corner {
     display: none;
   }
+
+  /* iMessage-style bubble tails: a bubble-colored tab masked by a
+     page-colored rounded bite, leaving a curved horn at the bottom corner. */
+  .aui-user-message-content::before,
+  .aui-user-message-content::after,
+  [data-slot="aui_assistant-message-content"]::before,
+  [data-slot="aui_assistant-message-content"]::after {
+    content: "";
+    position: absolute;
+    bottom: 0;
+    pointer-events: none;
+  }
+
+  .aui-user-message-content::before {
+    left: calc(100% - 4px);
+    width: 24px;
+    height: 22px;
+    background: var(--user-bubble);
+    border-bottom-left-radius: 15px;
+  }
+
+  .aui-user-message-content::after {
+    left: 100%;
+    width: 30px;
+    height: 22px;
+    background: var(--background);
+    border-bottom-left-radius: 14px;
+  }
+
+  [data-slot="aui_assistant-message-content"]::before {
+    right: calc(100% - 4px);
+    left: auto;
+    width: 24px;
+    height: 22px;
+    background: var(--assistant-bubble);
+    border-bottom-right-radius: 15px;
+  }
+
+  [data-slot="aui_assistant-message-content"]::after {
+    right: 100%;
+    left: auto;
+    width: 30px;
+    height: 22px;
+    background: var(--background);
+    border-bottom-right-radius: 14px;
+  }
+
+  /* iMessage groups consecutive messages: only the last bubble in a run
+     keeps its tail. */
+  [data-role="user"]:has(+ [data-role="user"]) .aui-user-message-content::before,
+  [data-role="user"]:has(+ [data-role="user"]) .aui-user-message-content::after,
+  [data-role="assistant"]:has(+ [data-role="assistant"])
+    [data-slot="aui_assistant-message-content"]::before,
+  [data-role="assistant"]:has(+ [data-role="assistant"])
+    [data-slot="aui_assistant-message-content"]::after {
+    display: none;
+  }
+
+  /* Chat transcript sits on the card surface. */
+  .memo-thread-viewport {
+    background-color: var(--card);
+  }
+
+  /* iMessage typing indicator: three soft dots. */
+  .aui-typing-dots i {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--muted-foreground);
+    opacity: 0.45;
+    animation: memo-typing-bounce 1.2s ease-in-out infinite;
+  }
+
+  .aui-typing-dots i:nth-child(2) {
+    animation-delay: 0.15s;
+  }
+
+  .aui-typing-dots i:nth-child(3) {
+    animation-delay: 0.3s;
+  }
+
+  @keyframes memo-typing-bounce {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.45;
+    }
+    30% {
+      transform: translateY(-4px);
+      opacity: 1;
+    }
+  }
 }
 

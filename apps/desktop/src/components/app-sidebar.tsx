@@ -1,10 +1,13 @@
 import { useState, useEffect, createContext, useContext, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { SearchIcon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
+import { AppWindowIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon, SettingsIcon, UsersIcon } from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
   SidebarHeader,
 } from "@/components/ui/sidebar";
+import { useAgents } from "@/agents/agent-provider";
+import { useAgentGroups } from "@/agents/agent-groups";
+import { AgentAvatar } from "@/agents/agent-activity";
 import { AgentSidebarSection } from "@/agents/agent-sidebar-section";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Button } from "@/components/ui/button";
@@ -98,6 +101,8 @@ export function SidebarChromeProvider({ children }: { children: ReactNode }) {
 export function AppSidebar() {
   const [search, setSearch] = useState("");
   const [settingsDialog, setSettingsDialog] = useState<"settings" | "apps" | null>(null);
+  const { agents, activeAgent, selectAgent } = useAgents();
+  const { groups, activeGroup, selectGroup, clearActiveGroup } = useAgentGroups();
   const { width, collapsed, toggleCollapsed, onResizePointerDown } = useContext(SidebarChromeContext) ?? {
     width: DEFAULT_SIDEBAR_WIDTH,
     collapsed: false,
@@ -118,7 +123,7 @@ export function AppSidebar() {
             >
               <div className="flex items-center gap-2">
                 {!collapsed ? (
-                  <span className="font-display text-lg leading-none font-medium tracking-tight text-foreground">
+                  <span className="text-lg leading-none font-bold tracking-tight text-foreground">
                     Home
                   </span>
                 ) : null}
@@ -133,33 +138,119 @@ export function AppSidebar() {
                 </Button>
               </div>
               {!collapsed && (
-                <label className="flex h-8 shrink-0 items-center gap-2 rounded-md border border-sidebar-border bg-background/35 px-2 text-muted-foreground focus-within:border-brand/45">
+                <label className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-sidebar-border bg-background/35 px-3 text-muted-foreground focus-within:border-brand/45">
                   <SearchIcon className="size-3.5 shrink-0" />
                   <input type="search" aria-label="Search agents" placeholder="Find an agent" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
                 </label>
               )}
             </SidebarHeader>
-            {!collapsed && (
+            {collapsed ? (
+              <nav
+                aria-label="Agents"
+                className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto px-1 py-2"
+              >
+                {agents.map((agent) => {
+                  const isActive = !activeGroup && agent.id === activeAgent.id;
+                  return (
+                    <button
+                      key={agent.id}
+                      type="button"
+                      onClick={() => {
+                        clearActiveGroup();
+                        selectAgent(agent.id);
+                      }}
+                      aria-label={agent.name}
+                      aria-pressed={isActive}
+                      title={agent.name}
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-full transition-shadow hover:bg-muted ${isActive ? "ring-2 ring-primary" : ""}`}
+                    >
+                      <AgentAvatar
+                        agentId={agent.id}
+                        body={agent.body}
+                        color={agent.color}
+                        className="size-8"
+                      />
+                    </button>
+                  );
+                })}
+                {groups.length > 0 ? (
+                  <div className="my-1 h-px w-6 shrink-0 bg-border/60" />
+                ) : null}
+                {groups.map((group) => {
+                  const isActive = activeGroup?.id === group.id;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onClick={() => selectGroup(group.id)}
+                      aria-label={group.name}
+                      aria-pressed={isActive}
+                      title={group.name}
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-full transition-shadow hover:bg-muted ${isActive ? "ring-2 ring-primary text-foreground" : "text-muted-foreground"}`}
+                    >
+                      <UsersIcon className="size-5" />
+                    </button>
+                  );
+                })}
+              </nav>
+            ) : (
               <SidebarContent className="min-h-0 flex-1 overflow-y-auto">
                 <AgentSidebarSection search={search} />
               </SidebarContent>
             )}
             <div className="no-drag mt-auto px-2 pb-2">
-              {!collapsed && (
+              {collapsed ? (
+                <div className="flex flex-col items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsDialog("apps")}
+                    aria-label="App connections"
+                    title="App connections"
+                    className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <AppWindowIcon className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsDialog("settings")}
+                    aria-label="Settings"
+                    title="Settings"
+                    className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <SettingsIcon className="size-4" />
+                  </button>
+                </div>
+              ) : (
                 <>
-                  <SettingsDialog
-                    label="Connections"
-                    initialSection="apps"
-                    icon="apps"
-                    open={settingsDialog === "apps"}
-                    onOpenChange={(open) => setSettingsDialog(open ? "apps" : null)}
-                  />
-                  <SettingsDialog
-                    open={settingsDialog === "settings"}
-                    onOpenChange={(open) => setSettingsDialog(open ? "settings" : null)}
-                  />
+                  <Button
+                    variant="ghost"
+                    className="h-9 w-full justify-start gap-2.5 px-2.5"
+                    onClick={() => setSettingsDialog("apps")}
+                  >
+                    <AppWindowIcon className="size-4" /> Connections
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="h-9 w-full justify-start gap-2.5 px-2.5"
+                    onClick={() => setSettingsDialog("settings")}
+                  >
+                    <SettingsIcon className="size-4" /> Settings
+                  </Button>
                 </>
               )}
+              <SettingsDialog
+                hideTrigger
+                label="Connections"
+                initialSection="apps"
+                icon="apps"
+                open={settingsDialog === "apps"}
+                onOpenChange={(open) => setSettingsDialog(open ? "apps" : null)}
+              />
+              <SettingsDialog
+                hideTrigger
+                open={settingsDialog === "settings"}
+                onOpenChange={(open) => setSettingsDialog(open ? "settings" : null)}
+              />
             </div>
           </Sidebar>
           {!collapsed && (

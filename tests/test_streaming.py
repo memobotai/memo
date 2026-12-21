@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 from unittest import TestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -10,6 +11,9 @@ from utils.gateway.sdk import SDKResponseStream
 from utils.gateway.settings import GatewaySettings
 from utils.tools.computer import ComputerSandboxTool
 from utils.tools.permissions import PermissionBroker
+
+os.environ.setdefault("MEMO_GATEWAY_TOKEN", "test-token")
+AUTH_HEADERS = {"Authorization": "Bearer test-token"}
 
 
 class FakeResponseStream:
@@ -83,7 +87,7 @@ class GatewayStreamingTests(TestCase):
                 new=AsyncMock(return_value=FakeResponseStream()),
             ),
             patch("utils.gateway.api.ComputerSandboxTool") as computer_type,
-            TestClient(create_app(settings)) as client,
+            TestClient(create_app(settings), headers=AUTH_HEADERS) as client,
         ):
             response = client.post(
                 "/v1/chat/completions",
@@ -106,7 +110,7 @@ class GatewayStreamingTests(TestCase):
                 "utils.gateway.sdk.ModelSDK.responses",
                 new=AsyncMock(return_value=FakeResponseStream()),
             ),
-            TestClient(create_app(settings)) as client,
+            TestClient(create_app(settings), headers=AUTH_HEADERS) as client,
         ):
             response = client.post(
                 "/v1/chat/completions",
@@ -141,7 +145,7 @@ class GatewayStreamingTests(TestCase):
                 "utils.gateway.sdk.ModelSDK.responses",
                 new=AsyncMock(return_value=FakeToolResponseStream()),
             ),
-            TestClient(create_app(settings)) as client,
+            TestClient(create_app(settings), headers=AUTH_HEADERS) as client,
         ):
             response = client.post(
                 "/v1/chat/completions",
@@ -172,7 +176,7 @@ class GatewayStreamingTests(TestCase):
                 "utils.gateway.sdk.ModelSDK.responses",
                 new=AsyncMock(return_value=FakePermissionResponseStream()),
             ),
-            TestClient(create_app(GatewaySettings())) as client,
+            TestClient(create_app(GatewaySettings()), headers=AUTH_HEADERS) as client,
         ):
             response = client.post(
                 "/v1/chat/completions",
@@ -202,7 +206,7 @@ class GatewayStreamingTests(TestCase):
     def test_image_generation_endpoint_is_disabled_without_local_backend(self) -> None:
         settings = GatewaySettings()
 
-        with TestClient(create_app(settings)) as client:
+        with TestClient(create_app(settings), headers=AUTH_HEADERS) as client:
             response = client.post(
                 "/v1/images/generations",
                 json={"prompt": "a turtle astronaut"},
@@ -240,7 +244,7 @@ class GatewayStreamingTests(TestCase):
                     "utils.gateway.sdk.ModelSDK.responses",
                     new=upstream,
                 ),
-                TestClient(create_app(settings, computer_tool=computer)) as client,
+                TestClient(create_app(settings, computer_tool=computer), headers=AUTH_HEADERS) as client,
             ):
                 response = client.post(
                     "/v1/chat/completions",
@@ -300,7 +304,7 @@ class GatewayStreamingTests(TestCase):
                     "utils.gateway.sdk.ModelSDK.responses",
                     new=upstream,
                 ),
-                TestClient(create_app(settings, computer_tool=computer)) as client,
+                TestClient(create_app(settings, computer_tool=computer), headers=AUTH_HEADERS) as client,
             ):
                 response = client.post(
                     "/v1/chat/completions",
@@ -340,7 +344,7 @@ class GatewayStreamingTests(TestCase):
                 "utils.gateway.sdk.ModelSDK.responses",
                 new=upstream,
             ),
-            TestClient(create_app(settings)) as client,
+            TestClient(create_app(settings), headers=AUTH_HEADERS) as client,
         ):
             response = client.post(
                 "/v1/chat/completions",
@@ -359,7 +363,7 @@ class GatewayStreamingTests(TestCase):
         broker = Mock(spec=PermissionBroker)
         broker.resolve.return_value = True
         settings = GatewaySettings(computer_enabled=True)
-        with TestClient(create_app(settings, permission_broker=broker)) as client:
+        with TestClient(create_app(settings, permission_broker=broker), headers=AUTH_HEADERS) as client:
             denied = client.post(
                 "/v1/permissions/perm_test",
                 json={"allowed": True},

@@ -38,6 +38,13 @@ from utils.tools.stt import STT as LocalWhisperSTT
 
 from .access_log import QuietPathAccessLogFilter
 from .agents import AgentStore
+from .auth import (
+    GatewayAuthMiddleware,
+    create_pairing_code,
+    redeem_pairing_code,
+    resolve_gateway_token,
+    revoke_pairing_code,
+)
 from .chat import (
     chat_chunk,
     chat_to_responses,
@@ -365,6 +372,8 @@ def create_app(
             access_logger.removeFilter(quiet_health_logs)
 
     app = FastAPI(title="Memo Gateway", version="0.1.0", lifespan=lifespan)
+    # Auth runs inside CORS so browser preflights are answered normally.
+    app.add_middleware(GatewayAuthMiddleware, token=resolve_gateway_token())
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -374,6 +383,7 @@ def create_app(
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "Accept",
+            "Authorization",
             "Content-Type",
             "X-Memo-Computer-Tools",
             "X-Memo-Desktop",
@@ -387,6 +397,39 @@ def create_app(
             "memo_api_version": 2,
             "desktop_control": settings.computer_enabled,
         }
+
+    _pair_attempts: dict[str, list[float]] = {}
+
+    @app.post("/v1/pair")
+    async def pair_device(request: Request) -> dict[str, Any]:
+        """Redeem a pairing code for the gateway token (rate limited)."""
+        try:
+            payload = await request.json()
+        except ValueError:
+            payload = {}
+        code = payload.get("code") if isinstance(payload, dict) else None
+        host = request.client.host if request.client else "unknown"
+        now = time.time()
+        attempts = [t for t in _pair_attempts.get(host, []) if now - t < 60]
+        _pair_attempts[host] = attempts
+        if len(attempts) >= 10:
+            raise HTTPException(status_code=429, detail="Too many attempts.")
+        attempts.append(now)
+        if not isinstance(code, str) or not redeem_pairing_code(code):
+            raise HTTPException(
+                status_code=401, detail="Invalid or expired pairing code."
+            )
+        return {"token": resolve_gateway_token()}
+
+    @app.post("/v1/pairing/codes", status_code=201)
+    async def issue_pairing_code() -> dict[str, Any]:
+        code, expires_at = create_pairing_code()
+        return {"code": code, "expires_at": expires_at}
+
+    @app.delete("/v1/pairing/codes", status_code=204)
+    async def cancel_pairing_code() -> Response:
+        revoke_pairing_code()
+        return Response(status_code=204)
 
     @app.get("/health/readiness")
     async def readiness() -> dict[str, Any]:
@@ -402,6 +445,7 @@ def create_app(
     async def models() -> dict[str, Any]:
         from utils.gateway.model_catalog import catalog_model_ids
 
+        model_ids = await run_in_threadpool(catalog_model_ids)
         data = [
             {
                 "id": settings.model_alias,
@@ -417,16 +461,60 @@ def create_app(
                 "created": int(time.time()),
                 "owned_by": model_id.split("/", 1)[0],
             }
-            for model_id in catalog_model_ids()
+            for model_id in model_ids
         )
         return {"object": "list", "data": data}
 
+    cli_backends_state: dict[str, Any] = {
+        "payload": None,
+        "at": 0.0,
+        "task": None,
+    }
+    cli_backends_ttl = 60.0
+
+    async def detect_cli_backends() -> None:
+        backends = await asyncio.gather(
+            *(run_in_threadpool(backend.public_dict) for backend in CLI_BACKENDS)
+        )
+        cli_backends_state["payload"] = {"object": "list", "data": backends}
+        cli_backends_state["at"] = time.monotonic()
+
+    def schedule_cli_backends_refresh() -> asyncio.Task[None]:
+        task = cli_backends_state["task"]
+        if task is not None and not task.done():
+            return task
+        task = asyncio.create_task(detect_cli_backends())
+        cli_backends_state["task"] = task
+        return task
+
     @app.get("/v1/cli-backends")
-    async def cli_backends() -> dict[str, Any]:
-        return {
-            "object": "list",
-            "data": [backend.public_dict() for backend in CLI_BACKENDS],
-        }
+    async def cli_backends(refresh: bool = False, fast: bool = False) -> dict[str, Any]:
+        payload = cli_backends_state["payload"]
+        fresh = (
+            payload is not None
+            and time.monotonic() - float(cli_backends_state["at"])
+            < cli_backends_ttl
+        )
+        if (
+            payload is not None
+            and not refresh
+            and (fresh or not fast)
+        ):
+            if not fresh:
+                schedule_cli_backends_refresh()
+            return payload
+        if fast:
+            schedule_cli_backends_refresh()
+            return {
+                "object": "list",
+                "data": [backend.summary_dict() for backend in CLI_BACKENDS],
+            }
+        task = schedule_cli_backends_refresh()
+        try:
+            await task
+        except Exception:
+            return payload or {"object": "list", "data": []}
+        return cli_backends_state["payload"] or {"object": "list", "data": []}
 
     @app.get("/v1/agents")
     async def list_agents() -> dict[str, Any]:
@@ -961,6 +1049,7 @@ def create_app(
         return {
             "cli": str(bot.get("cli") or "codex"),
             "model": model or settings.upstream_model,
+            "name": str(bot.get("name") or "").strip(),
             "allowedTools": config.get("allowedTools")
             or ["browser", "computer", "integrations"],
             "permissionMode": config.get("permissionMode") or "always_ask",

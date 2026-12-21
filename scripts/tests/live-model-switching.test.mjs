@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
@@ -10,10 +10,27 @@ const modelSidebar = readFileSync(
   "apps/desktop/src/agents/model-sidebar.tsx",
   "utf8",
 );
+const agentBackends = readFileSync(
+  "apps/desktop/src/agents/agent-backends.ts",
+  "utf8",
+);
 const threadModels = readFileSync(
   "apps/desktop/src/agents/thread-model-provider.tsx",
   "utf8",
 );
+const assistantPanel = readFileSync(
+  "apps/desktop/src/components/assistant-panel.tsx",
+  "utf8",
+);
+const createAgent = readFileSync(
+  "apps/desktop/src/agents/create-agent-dialog.tsx",
+  "utf8",
+);
+const botSettings = readFileSync(
+  "apps/desktop/src/components/bot-settings-panel.tsx",
+  "utf8",
+);
+
 test("each chat run reads the latest agent runtime and model", () => {
   assert.match(runtimeProvider, /membersRef\.current = effectiveMembers/);
   assert.match(
@@ -22,29 +39,45 @@ test("each chat run reads the latest agent runtime and model", () => {
   );
 });
 
-test("model sidebar updates only the active agent", () => {
-  assert.doesNotMatch(modelSidebar, /This thread|threadModels|threadRuntimes/);
-  assert.match(modelSidebar, /updateAgentModel\(activeAgent\.id, model\)/);
-  assert.match(modelSidebar, /updateAgentRuntime\(activeAgent\.id, cli/);
+test("assistant model tab reuses the runtime model picker", () => {
+  assert.match(assistantPanel, /ModelSidebarContent/);
+  assert.match(modelSidebar, /export function RuntimeModelPicker/);
+  assert.match(modelSidebar, /export function ModelSidebarContent/);
 });
 
-test("model sidebar only lists installed agent CLIs", () => {
-  assert.match(modelSidebar, /window\.desktopApi\.agents/);
-  assert.match(modelSidebar, /filter\(\(backend\) => backend\.installed\)/);
-  assert.match(modelSidebar, /availableRuntimes\.map/);
-  assert.doesNotMatch(modelSidebar, /\{CLI_OPTIONS\.map/);
+test("model picker updates the active agent and current thread", () => {
+  assert.match(modelSidebar, /updateAgentModel\(activeAgent\.id, next\.model\)/);
+  assert.match(
+    modelSidebar,
+    /updateAgentRuntime\(activeAgent\.id, next\.cli, next\.model\)/,
+  );
+  assert.match(
+    modelSidebar,
+    /setSelection\(key, \{[\s\S]*cli: next\.cli[\s\S]*model: next\.model/,
+  );
+});
+
+test("model picker exposes runtime status instead of hiding runtimes", () => {
+  assert.match(agentBackends, /window\.desktopApi\.agents\s*\.backends\(/);
+  assert.match(agentBackends, /memo\.agent-backends\.v1/);
+  assert.match(modelSidebar, /useAgentBackends/);
+  assert.match(modelSidebar, /CLI_OPTIONS\.map/);
+  assert.match(modelSidebar, /backend\?\.usable/);
+  assert.match(modelSidebar, /install_command/);
 });
 
 test("threads retain their runtime and model while the agent default advances", () => {
   assert.match(threadModels, /memo\.thread-agent-models\.v2/);
-  assert.match(modelSidebar, /updateAgentModel\(activeAgent\.id, model\)/);
+  assert.match(modelSidebar, /threadModelKey\(activeAgent\.id, activeThreadId\)/);
+  assert.match(modelSidebar, /saved\?\.cli \?\? activeAgent\.cli/);
+  assert.match(modelSidebar, /saved\?\.model \?\? activeAgent\.model/);
+});
+
+test("edit surfaces reuse the same runtime model picker", () => {
+  assert.match(createAgent, /RuntimeModelPicker/);
+  assert.match(botSettings, /RuntimeModelPicker/);
   assert.match(
-    modelSidebar,
-    /setSelection\(key, \{[^}]*cli: selectedRuntime,[^}]*model,[^}]*\}\)/,
-  );
-  assert.match(modelSidebar, /updateAgentRuntime\(activeAgent\.id, cli/);
-  assert.match(
-    modelSidebar,
-    /setSelection\(key, \{[^}]*cli,[^}]*model: nextModel,[^}]*\}\)/,
+    botSettings,
+    /updateAgentRuntime\(editingAgent\.id, next\.cli, next\.model\)/,
   );
 });

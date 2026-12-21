@@ -31,6 +31,7 @@ class CLIBackendRegistryTests(TestCase):
                 "cursor",
                 "hermes",
                 "pi",
+                "devin",
             },
         )
 
@@ -84,6 +85,22 @@ class CLIBackendRegistryTests(TestCase):
 
     @mock.patch("utils.gateway.cli_backends.subprocess.run")
     @mock.patch("utils.gateway.cli_backends.shutil.which")
+    def test_summary_dict_skips_cli_probes(
+        self, which: mock.Mock, run: mock.Mock
+    ) -> None:
+        which.return_value = None
+
+        payload = get_cli_backend("codex").summary_dict()
+
+        self.assertEqual(payload["detection"], "summary")
+        self.assertFalse(payload["installed"])
+        self.assertFalse(payload["usable"])
+        self.assertEqual(payload["auth_status"], "unknown")
+        self.assertEqual(payload["models"], [])
+        run.assert_not_called()
+
+    @mock.patch("utils.gateway.cli_backends.subprocess.run")
+    @mock.patch("utils.gateway.cli_backends.shutil.which")
     def test_ollama_models_come_from_cli_list(
         self, which: mock.Mock, run: mock.Mock
     ) -> None:
@@ -104,6 +121,8 @@ class CLIBackendRegistryTests(TestCase):
             ["/usr/local/bin/ollama", "list"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )

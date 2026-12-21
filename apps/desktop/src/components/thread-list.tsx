@@ -202,7 +202,7 @@ export const ThreadListNew = forwardRef<
 >(({ className, labelClassName, children, ...props }, ref) => {
   return (
     <ThreadListPrimitive.New render={<Button ref={ref} variant="ghost" data-slot="aui_thread-list-new" className={cn(
-                "hover:bg-muted data-active:bg-muted h-8 justify-start gap-2 rounded-md px-2.5 text-sm font-normal",
+                "h-9 justify-center gap-2 rounded-full bg-brand text-sm font-medium text-brand-foreground hover:bg-brand/90 hover:text-brand-foreground dark:hover:bg-brand/90 data-active:bg-brand/90 data-active:text-brand-foreground",
                 className,
               )} {...props} />}>{children ?? (
                 <>

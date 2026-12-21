@@ -95,3 +95,7 @@ export function useThreadModels() {
   if (!value) throw new Error("useThreadModels requires ThreadModelProvider.");
   return value;
 }
+
+export function useThreadModelsOptional() {
+  return useContext(ThreadModelContext);
+}

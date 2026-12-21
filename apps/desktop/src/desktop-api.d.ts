@@ -24,6 +24,8 @@ declare global {
         request: {
           id: string;
           agent: {
+            id?: string;
+            name?: string;
             cli: string;
             model: string;
             composioEnabled: boolean;
@@ -57,7 +59,10 @@ declare global {
       };
       agents: {
         list(): Promise<AgentProfileData[]>;
-        backends(): Promise<AgentBackendData[]>;
+        backends(options?: {
+          fast?: boolean;
+          refresh?: boolean;
+        }): Promise<AgentBackendData[]>;
         openInstallGuide(backendId: string): Promise<{ opened: true }>;
         signIn(backendId: string): Promise<{ launched: true }>;
         uninstall(backendId: string): Promise<{
@@ -114,6 +119,7 @@ declare global {
         latencyMs: number | null;
         message?: string;
       }>;
+      getRealtimeUrl(): Promise<string>;
       getSystemHealth(): Promise<{
         status: "ok" | "degraded";
         gateway: { status: string; api_version: number };
@@ -126,6 +132,10 @@ declare global {
         latency_ms: number;
       }>;
       openCodexHelp(): Promise<{ opened: true }>;
+      pairing: {
+        createCode(): Promise<{ code: string; expiresAt: number | null }>;
+        revoke(): Promise<{ revoked: true }>;
+      };
       getComposioStatus(): Promise<{ configured: boolean }>;
       getComposioKeyStatus(): Promise<{ hasKey: boolean }>;
       setComposioKey(key: string): Promise<{ saved: true }>;
@@ -241,6 +251,27 @@ declare global {
     auth_status: "ready" | "expired" | "missing" | "invalid" | "unknown";
     auth_message: string;
     models: string[];
+    usage: AgentBackendUsage | null;
+    detection?: "summary" | "full";
+  };
+
+  type AgentBackendUsageLimit = {
+    id: string;
+    group: string;
+    label: string;
+    used_percent: number | null;
+    window_minutes: number | null;
+    resets_at: number | null;
+  };
+
+  type AgentBackendUsage = {
+    plan: string | null;
+    limits: AgentBackendUsageLimit[];
+    credits: {
+      has_credits: boolean;
+      unlimited: boolean;
+      balance: string | null;
+    } | null;
   };
 
   type PermissionRequest = {

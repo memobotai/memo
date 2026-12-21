@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   ensureGatewayRunning,
   GATEWAY_BASE_URL,
+  getGatewayToken,
   restartManagedGateway,
 } from "./gateway-process";
 import { getComposioKey, setComposioKey } from "./settings-store";
@@ -26,6 +27,8 @@ type ChatMessage = {
 type ChatRequest = {
   id: string;
   agent: {
+    id?: string;
+    name?: string;
     cli: string;
     model: string;
     composioEnabled: boolean;
@@ -169,11 +172,13 @@ async function gatewayPayload(response: Response): Promise<unknown> {
 
 type AgentBackendPayload = {
   id: string;
+  label?: string;
   install_url: string;
   resolved_executable: string | null;
   sdk_ready?: boolean;
   usable?: boolean;
   models: string[];
+  detection?: "summary" | "full";
 };
 
 const NODE_RUNTIME_PACKAGES: Readonly<Record<string, string>> = {
@@ -181,11 +186,28 @@ const NODE_RUNTIME_PACKAGES: Readonly<Record<string, string>> = {
   claude: "@anthropic-ai/claude-code",
   opencode: "opencode-ai",
   pi: "@mariozechner/pi-coding-agent",
+  devin: "devin",
 };
 
-async function agentBackends(): Promise<AgentBackendPayload[]> {
+function gatewayHeaders(extra: Record<string, string> = {}) {
+  return { Authorization: `Bearer ${getGatewayToken()}`, ...extra };
+}
+
+async function agentBackends(
+  fast = true,
+  refresh = false,
+): Promise<AgentBackendPayload[]> {
   await ensureGatewayRunning();
-  const response = await fetch(`${GATEWAY_BASE_URL}/v1/cli-backends`);
+  const params = new URLSearchParams();
+  if (fast) params.set("fast", "1");
+  if (refresh) params.set("refresh", "1");
+  const query = params.toString();
+  const response = await fetch(
+    `${GATEWAY_BASE_URL}/v1/cli-backends${query ? `?${query}` : ""}`,
+    {
+      headers: gatewayHeaders(),
+    },
+  );
   const payload = (await response.json()) as { data?: unknown };
   if (!response.ok || !Array.isArray(payload.data)) {
     throw new Error(gatewayError(payload, "Could not load AI agent runtimes."));
@@ -310,11 +332,11 @@ async function resolveShellPermission(
     `${GATEWAY_BASE_URL}/v1/permissions/${encodeURIComponent(permission.id)}`,
     {
       method: "POST",
-      headers: {
+      headers: gatewayHeaders({
         "Content-Type": "application/json",
         "X-Memo-Desktop": "1",
         "X-Memo-Computer-Tools": "1",
-      },
+      }),
       body: JSON.stringify({ allowed }),
       signal: AbortSignal.timeout(10_000),
     },
@@ -516,6 +538,10 @@ function isChatRequest(value: unknown): value is ChatRequest {
     !!request.agent &&
     typeof request.agent.cli === "string" &&
     typeof request.agent.model === "string" &&
+    (request.agent.id === undefined ||
+      typeof request.agent.id === "string") &&
+    (request.agent.name === undefined ||
+      typeof request.agent.name === "string") &&
     ["host", "local_vm", "vps"].includes(request.agent.computerTarget) &&
     (request.agent.allowedTools === undefined ||
       (Array.isArray(request.agent.allowedTools) &&
@@ -571,6 +597,7 @@ export function registerChatApi() {
     await ensureGatewayRunning();
     const startedAt = performance.now();
     const response = await fetch(`${GATEWAY_BASE_URL}/health/readiness`, {
+      headers: gatewayHeaders(),
       signal: AbortSignal.timeout(5_000),
     });
     const payload = await gatewayPayload(response);
@@ -592,7 +619,9 @@ export function registerChatApi() {
 
   ipcMain.handle("agents:list", async () => {
     await ensureGatewayRunning();
-    const response = await fetch(`${GATEWAY_BASE_URL}/v1/agents`);
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/agents`, {
+      headers: gatewayHeaders(),
+    });
     const payload = (await response.json()) as { data?: unknown };
     if (!response.ok || !Array.isArray(payload.data)) {
       throw new Error(gatewayError(payload, "Could not load agents."));
@@ -600,24 +629,36 @@ export function registerChatApi() {
     return payload.data;
   });
 
-  ipcMain.handle("agents:backends", async () => {
-    return agentBackends();
-  });
+  ipcMain.handle(
+    "agents:backends",
+    async (
+      _event,
+      options?: { fast?: boolean; refresh?: boolean },
+    ) => {
+      return agentBackends(
+        options?.fast !== false,
+        options?.refresh === true,
+      );
+    },
+  );
 
   ipcMain.handle("models:catalog", async () => {
-    await ensureGatewayRunning();
-    const response = await fetch(`${GATEWAY_BASE_URL}/v1/models`, {
-      signal: AbortSignal.timeout(30_000),
-    });
-    const payload = (await response.json()) as {
-      data?: Array<{ id?: unknown }>;
-    };
-    if (!response.ok) {
-      throw new Error(gatewayError(payload, "Could not load model catalog."));
+    try {
+      await ensureGatewayRunning();
+      const response = await fetch(`${GATEWAY_BASE_URL}/v1/models`, {
+        headers: gatewayHeaders(),
+        signal: AbortSignal.timeout(30_000),
+      });
+      const payload = (await response.json()) as {
+        data?: Array<{ id?: unknown }>;
+      };
+      if (!response.ok) return [];
+      return (payload.data ?? [])
+        .map((item) => (typeof item.id === "string" ? item.id : ""))
+        .filter((id) => id.includes("/"));
+    } catch {
+      return [];
     }
-    return (payload.data ?? [])
-      .map((item) => (typeof item.id === "string" ? item.id : ""))
-      .filter((id) => id.includes("/"));
   });
 
   ipcMain.handle(
@@ -637,17 +678,26 @@ export function registerChatApi() {
   );
 
   ipcMain.handle("agents:sign-in", async (_event, backendId: unknown) => {
-    if (backendId !== "codex" && backendId !== "claude") {
+    const loginCommands: Record<string, string> = {
+      codex: "login",
+      claude: "auth login",
+      antigravity: "login",
+      opencode: "auth login",
+      hermes: "portal",
+      cursor: "login",
+      "grok-build": "login",
+      devin: "auth login",
+    };
+    if (typeof backendId !== "string" || !(backendId in loginCommands)) {
       throw new Error("This runtime has no sign-in action.");
     }
     const backend = (await agentBackends()).find(
       (item) => item.id === backendId,
     );
     if (!backend?.resolved_executable) {
-      throw new Error(`Install ${backendId === "codex" ? "Codex" : "Claude Code"} CLI before signing in.`);
+      throw new Error(`Install ${backend?.label ?? backendId} before signing in.`);
     }
-    const loginCommand =
-      backendId === "codex" ? "login" : "auth login";
+    const loginCommand = loginCommands[backendId]!;
     await launchTerminalCommand(
       process.platform === "win32"
         ? `"${backend.resolved_executable}" ${loginCommand}`
@@ -675,9 +725,43 @@ export function registerChatApi() {
     return { launched: true, openedGuide: false };
   });
 
+  ipcMain.handle("pairing:create-code", async () => {
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/pairing/codes`, {
+      method: "POST",
+      headers: gatewayHeaders(),
+    });
+    const payload = (await gatewayPayload(response)) as {
+      code?: unknown;
+      expires_at?: unknown;
+    };
+    if (!response.ok || typeof payload.code !== "string") {
+      throw new Error(gatewayError(payload, "Could not create a pairing code."));
+    }
+    return {
+      code: payload.code,
+      expiresAt:
+        typeof payload.expires_at === "number" ? payload.expires_at : null,
+    };
+  });
+
+  ipcMain.handle("pairing:revoke", async () => {
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/pairing/codes`, {
+      method: "DELETE",
+      headers: gatewayHeaders(),
+    });
+    if (!response.ok) {
+      throw new Error("Could not revoke the pairing code.");
+    }
+    return { revoked: true };
+  });
+
   ipcMain.handle("composio:status", async () => {
     await ensureGatewayRunning();
-    const response = await fetch(`${GATEWAY_BASE_URL}/v1/composio/status`);
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/composio/status`, {
+      headers: gatewayHeaders(),
+    });
     const payload = (await response.json()) as { configured?: unknown };
     if (!response.ok || typeof payload.configured !== "boolean") {
       throw new Error(gatewayError(payload, "Could not read Composio status."));
@@ -692,6 +776,7 @@ export function registerChatApi() {
     const query = new URLSearchParams({ search });
     const response = await fetch(
       `${GATEWAY_BASE_URL}/v1/composio/toolkits?${query}`,
+      { headers: gatewayHeaders() },
     );
     const payload = (await gatewayPayload(response)) as { data?: unknown };
     if (!response.ok || !Array.isArray(payload.data))
@@ -702,7 +787,9 @@ export function registerChatApi() {
   });
   ipcMain.handle("composio:connections", async () => {
     await ensureGatewayRunning();
-    const response = await fetch(`${GATEWAY_BASE_URL}/v1/composio/connections`);
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/composio/connections`, {
+      headers: gatewayHeaders(),
+    });
     const payload = (await gatewayPayload(response)) as { data?: unknown };
     if (!response.ok || !Array.isArray(payload.data))
       throw new Error(gatewayError(payload, "Could not load app connections."));
@@ -716,7 +803,7 @@ export function registerChatApi() {
       await ensureGatewayRunning();
       const response = await fetch(
         `${GATEWAY_BASE_URL}/v1/composio/connections/${encodeURIComponent(connectionId)}`,
-        { method: "DELETE" },
+        { method: "DELETE", headers: gatewayHeaders() },
       );
       if (!response.ok)
         throw new Error(
@@ -744,7 +831,7 @@ export function registerChatApi() {
     await ensureGatewayRunning();
     const response = await fetch(
       `${GATEWAY_BASE_URL}/v1/composio/authorize/${encodeURIComponent(toolkit)}`,
-      { method: "POST" },
+      { method: "POST", headers: gatewayHeaders() },
     );
     const payload = (await gatewayPayload(response)) as {
       redirect_url?: unknown;
@@ -767,7 +854,7 @@ export function registerChatApi() {
       await ensureGatewayRunning();
       const response = await fetch(`${GATEWAY_BASE_URL}/v1/agents`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: gatewayHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify(request),
       });
       const payload = (await response.json()) as unknown;
@@ -783,7 +870,7 @@ export function registerChatApi() {
     await ensureGatewayRunning();
     const response = await fetch(
       `${GATEWAY_BASE_URL}/v1/agents/${encodeURIComponent(agentId)}`,
-      { method: "DELETE" },
+      { method: "DELETE", headers: gatewayHeaders() },
     );
     if (!response.ok) {
       let payload: unknown;
@@ -805,7 +892,7 @@ export function registerChatApi() {
         `${GATEWAY_BASE_URL}/v1/agents/${encodeURIComponent(agentId)}`,
         {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: gatewayHeaders({ "Content-Type": "application/json" }),
           body: JSON.stringify(changes),
         },
       );
@@ -825,9 +912,9 @@ export function registerChatApi() {
         `${GATEWAY_BASE_URL}/v1/audio/transcriptions/prepare`,
         {
           method: "POST",
-          headers: {
+          headers: gatewayHeaders({
             "X-Memo-Desktop": "1",
-          },
+          }),
           signal: AbortSignal.timeout(120_000),
         },
       );
@@ -892,9 +979,9 @@ export function registerChatApi() {
       `${GATEWAY_BASE_URL}/v1/audio/transcriptions`,
       {
         method: "POST",
-        headers: {
+        headers: gatewayHeaders({
           "X-Memo-Desktop": "1",
-        },
+        }),
         body: form,
         signal: AbortSignal.timeout(120_000),
       },
@@ -937,10 +1024,10 @@ export function registerChatApi() {
         await ensureGatewayRunning();
         const response = await fetch(`${GATEWAY_BASE_URL}/v1/audio/speech`, {
           method: "POST",
-          headers: {
+          headers: gatewayHeaders({
             Accept: "audio/wav",
             "Content-Type": "application/json",
-          },
+          }),
           body: JSON.stringify({
             model: "pocket-tts",
             voice: "alba",
@@ -1036,12 +1123,12 @@ export function registerChatApi() {
         const requestChat = () =>
           fetch(`${GATEWAY_BASE_URL}/v1/chat/completions`, {
             method: "POST",
-            headers: {
+            headers: gatewayHeaders({
               Accept: "text/event-stream",
               "Content-Type": "application/json",
               "X-Memo-Desktop": "1",
               "X-Memo-Computer-Tools": "1",
-            },
+            }),
             body: JSON.stringify({
               model: "codex",
               memo_agent: request.agent,

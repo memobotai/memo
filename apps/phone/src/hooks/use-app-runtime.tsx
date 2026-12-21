@@ -8,6 +8,7 @@ import {
 } from "@assistant-ui/react-native";
 import { useMemo, type ReactNode } from "react";
 import { usePhone } from "@/src/providers/phone-provider";
+import { gatewayAuthHeaders } from "@/src/gateway-auth";
 
 function textContent(messages: readonly ThreadMessage[]) {
   return messages
@@ -48,7 +49,7 @@ function parseSseContent(body: string) {
 
 export function createMemoModelAdapter(
   gatewayUrl: string,
-  agent: Readonly<{ cli: string }>,
+  agent: Readonly<{ cli: string; id?: string; name?: string }>,
   model: string,
 ): ChatModelAdapter {
   return {
@@ -59,7 +60,12 @@ export function createMemoModelAdapter(
           `${gatewayUrl}/v1/chat/completions`,
           {
             model: "codex",
-            memo_agent: { cli: agent.cli, model },
+            memo_agent: {
+              cli: agent.cli,
+              model,
+              id: agent.id,
+              name: agent.name,
+            },
             messages: textContent(messages),
             stream: true,
           },
@@ -68,6 +74,7 @@ export function createMemoModelAdapter(
               Accept: "text/event-stream",
               "Content-Type": "application/json",
               "X-Memo-Desktop": "1",
+              ...gatewayAuthHeaders(),
             },
             responseType: "text",
             signal: abortSignal,

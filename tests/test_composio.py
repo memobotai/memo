@@ -11,6 +11,9 @@ from utils.gateway.composio_turn import composio_tool_turn
 from utils.gateway.sdk import SDKResponseStream
 from utils.gateway.settings import GatewaySettings
 
+os.environ.setdefault("MEMO_GATEWAY_TOKEN", "test-token")
+AUTH_HEADERS = {"Authorization": "Bearer test-token"}
+
 
 class ComposioConnectionTests(TestCase):
     def test_connection_status_normalizes_provider_variants(self):
@@ -174,7 +177,8 @@ class ComposioConnectionTests(TestCase):
         with (
             patch.dict(os.environ, MEMO_COMPOSIO_USER_ID="memo_user"),
             TestClient(
-                create_app(GatewaySettings(), composio_tools=composio)
+                create_app(GatewaySettings(), composio_tools=composio),
+                headers=AUTH_HEADERS,
             ) as client,
         ):
             self.assertEqual(
@@ -292,7 +296,7 @@ class ComposioTurnTests(IsolatedAsyncioTestCase):
                 return_value=SDKResponseStream(events()),
             ) as turn,
         ):
-            with TestClient(create_app(GatewaySettings())) as client:
+            with TestClient(create_app(GatewaySettings()), headers=AUTH_HEADERS) as client:
                 response = client.post(
                     "/v1/chat/completions",
                     json={

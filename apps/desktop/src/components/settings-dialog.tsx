@@ -5,6 +5,7 @@ import {
   CloudIcon,
   PackageIcon,
   KeyRoundIcon,
+  QrCodeIcon,
   RefreshCwIcon,
   SettingsIcon,
   SunMoonIcon,
@@ -16,6 +17,7 @@ import { ComposioPanel } from "@/components/composio-panel";
 import { SystemHealthPanel } from "@/components/system-health-panel";
 import { VirtualDesktopPanel } from "@/components/virtual-desktop-panel";
 import { UpdatePanel } from "@/components/update-panel";
+import { PairingPanel } from "@/components/pairing-panel";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -32,15 +34,17 @@ export function SettingsDialog({
   icon = "settings",
   open,
   onOpenChange,
+  hideTrigger = false,
 }: Readonly<{
   label?: string;
   initialSection?: "general" | "apps";
   icon?: "settings" | "apps";
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }>) {
   const [section, setSection] = useState<
-    "general" | "appearance" | "updates" | "workspace" | "computer" | "vps" | "agents" | "keys" | "apps"
+    "general" | "appearance" | "updates" | "workspace" | "computer" | "vps" | "agents" | "keys" | "apps" | "devices"
   >(initialSection);
   const sections = [
     { id: "general" as const, label: "General", icon: SettingsIcon },
@@ -51,10 +55,12 @@ export function SettingsDialog({
     { id: "agents" as const, label: "AI agents", icon: BotIcon },
     { id: "keys" as const, label: "API keys", icon: KeyRoundIcon },
     { id: "apps" as const, label: "App connections", icon: AppWindowIcon },
+    { id: "devices" as const, label: "Devices", icon: QrCodeIcon },
   ];
   const TriggerIcon = icon === "apps" ? AppWindowIcon : SettingsIcon;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
+      {!hideTrigger && (
       <DialogTrigger
         render={
           <Button
@@ -66,6 +72,7 @@ export function SettingsDialog({
       >
         <TriggerIcon className="size-4" /> {label}
       </DialogTrigger>
+      )}
       <DialogContent className="h-[680px] max-h-[88vh] gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <div className="grid h-full min-h-0 grid-cols-[190px_1fr]">
           <aside className="min-h-0 overflow-y-auto border-r border-border/60 bg-muted/20 p-3 pt-12">
@@ -103,6 +110,8 @@ export function SettingsDialog({
                   "Connect and inspect AI agent runtimes."}
                 {section === "keys" && "Manage encrypted service credentials."}
                 {section === "apps" && "Connect external apps and services."}
+                {section === "devices" &&
+                  "Pair a phone or web app with a one-time code."}
               </DialogDescription>
             </DialogHeader>
             {section === "general" && <SystemHealthPanel />}
@@ -113,6 +122,7 @@ export function SettingsDialog({
             {section === "agents" && <AiAgentsPanel />}
             {section === "keys" && <ApiKeysPanel />}
             {section === "apps" && <ComposioPanel />}
+            {section === "devices" && <PairingPanel />}
           </div>
         </div>
       </DialogContent>

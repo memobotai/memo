@@ -131,10 +131,11 @@ const ThreadRoot: FC = () => {
         ["--composer-padding" as string]: "var(--memo-composer-padding)",
       }}
     >
+      <ThreadModelSync />
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         data-slot="aui_thread-viewport"
-        className="chat-scrollbar relative flex min-h-0 w-full max-w-none flex-1 flex-col overflow-x-hidden overflow-y-auto scroll-smooth"
+        className="chat-scrollbar memo-thread-viewport relative flex min-h-0 w-full max-w-none flex-1 flex-col overflow-x-hidden overflow-y-auto scroll-smooth"
       >
         <div
           className={cn(
@@ -174,6 +175,15 @@ const ThreadRoot: FC = () => {
   );
 };
 
+const ThreadModelSync: FC = () => {
+  const threadId = useAuiState((s) => s.threads.mainThreadId);
+  const { setActiveThreadId } = useThreadModels();
+  useEffect(() => {
+    setActiveThreadId(threadId);
+  }, [threadId, setActiveThreadId]);
+  return null;
+};
+
 const ThreadMessage: FC = () => {
   const { AssistantMessage: AssistantMessageComponent = AssistantMessage } =
     useContext(ThreadComponentsContext);
@@ -201,73 +211,16 @@ const ThreadScrollToBottom: FC = () => {
   );
 };
 
-const STARTERS = [
-  {
-    title: "Research a topic",
-    prompt:
-      "Research this topic and give me a concise, well-sourced briefing: ",
-  },
-  {
-    title: "Improve writing",
-    prompt: "Help me improve this writing while preserving my voice:\n\n",
-  },
-  {
-    title: "Plan a project",
-    prompt: "Create a practical step-by-step plan for: ",
-  },
-  {
-    title: "Brainstorm",
-    prompt: "Brainstorm strong ideas for: ",
-  },
-] as const;
-
-function fillComposer(prompt: string) {
-  const input = document.querySelector<HTMLTextAreaElement>(
-    '[aria-label="Message input"]',
-  );
-  if (!input) return;
-  const setter = Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype,
-    "value",
-  )?.set;
-  setter?.call(input, prompt);
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.focus();
-  input.setSelectionRange(prompt.length, prompt.length);
-}
 
 const ThreadWelcome: FC = () => {
   return (
     <section className="memo-welcome mx-auto mb-6 flex w-full max-w-xl flex-col items-center text-center">
-      <div className="flex items-center gap-2">
-        <span
-          aria-hidden="true"
-          className="flex size-6 items-center justify-center rounded-md bg-brand font-sans text-[10px] leading-none font-bold tracking-tight text-brand-foreground select-none"
-        >
-          :P
-        </span>
-        <span className="text-[11px] font-semibold tracking-[0.22em] text-muted-foreground uppercase">
-          Memo
-        </span>
-      </div>
       <h1 className="mt-3 font-display text-3xl text-balance font-medium tracking-tight text-foreground">
-        What are we working on?
+        What can I help you with today?
       </h1>
       <p className="mt-2 text-sm text-muted-foreground">
-        Ask a question, bring a file, or start with a prompt.
+        Ask anything — I'm is happy to help.
       </p>
-      <div className="memo-starters mt-5 flex w-full flex-wrap justify-center gap-2">
-        {STARTERS.map((starter) => (
-          <button
-            key={starter.title}
-            type="button"
-            className="memo-starter rounded-md border border-border/70 bg-card/70 px-3 py-1.5 text-xs text-muted-foreground hover:border-brand/45 hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-brand/30"
-            onClick={() => fillComposer(starter.prompt)}
-          >
-            {starter.title}
-          </button>
-        ))}
-      </div>
     </section>
   );
 };
@@ -474,7 +427,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              className="aui-composer-send size-7 rounded-md bg-brand text-brand-foreground hover:bg-brand/90"
+              className="aui-composer-send size-7 rounded-full bg-brand text-brand-foreground hover:bg-brand/90"
               aria-label="Send message"
             />
           }
@@ -530,7 +483,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="aui-assistant-bubble w-fit max-w-[min(35rem,80%,calc(100%-82px))] rounded-[18px] bg-muted px-3.5 py-2.5 text-sm text-foreground leading-relaxed wrap-break-word"
+        className="aui-assistant-bubble relative w-fit max-w-[min(35rem,80%,calc(100%-82px))] rounded-[22px] bg-(--assistant-bubble) px-4 py-3 text-[15px] text-foreground leading-relaxed wrap-break-word"
       >
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType<
@@ -594,10 +547,12 @@ const AssistantMessage: FC = () => {
                 return (
                   <span
                     data-slot="aui_assistant-message-indicator"
-                    className="animate-pulse font-sans"
+                    className="aui-typing-dots inline-flex items-center gap-1 py-1"
                     aria-label="Assistant is working"
                   >
-                    {"●"}
+                    <i />
+                    <i />
+                    <i />
                   </span>
                 );
               default:
@@ -694,7 +649,7 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 w-fit max-w-full justify-self-end">
-        <div className="aui-user-message-content peer rounded-[18px] bg-(--user-bubble) px-3.5 py-2.5 text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer relative rounded-[22px] bg-(--user-bubble) px-4 py-3 text-[15px] text-(--user-bubble-foreground) whitespace-pre-wrap wrap-break-word empty:hidden">
           <MessagePrimitive.Parts />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">

@@ -3,25 +3,20 @@ import {
   CheckIcon,
   ChevronDownIcon,
   MinusIcon,
-  MonitorIcon,
   SearchIcon,
-  ListChecksIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { useAgents } from "@/agents/agent-provider";
 import { AgentAvatar } from "@/agents/agent-activity";
-import { modelProviderRuntime, RuntimeIcon } from "@/agents/runtime-icon";
-import { useAuiState } from "@assistant-ui/react";
 import {
   threadModelKey,
-  useThreadModels,
+  useThreadModelsOptional,
 } from "@/agents/thread-model-provider";
 import { CLI_OPTIONS, modelOptions } from "@/agents/cli-options";
 import { useRuntimeModels } from "@/agents/runtime-models";
 import { useAgentGroups } from "@/agents/agent-groups";
-import { ThreadListItems, ThreadListNew } from "@/components/thread-list";
+import { AssistantPanel, type AssistantTab } from "@/components/assistant-panel";
 
 export function LegacyModelPicker() {
   const { activeAgent, updateAgentModel } = useAgents();
@@ -76,7 +71,7 @@ export function LegacyModelPicker() {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="flex h-9 w-44 items-center gap-2 rounded-t-md border border-border/60 bg-card/65 px-3 text-xs shadow-sm outline-none hover:bg-card focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+        className="flex h-9 w-44 items-center gap-2 rounded-full border border-border/60 bg-card/65 px-3 text-xs shadow-sm outline-none hover:bg-card focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -143,19 +138,19 @@ export function LegacyModelPicker() {
   );
 }
 
-function ModelSidebarButton({
-  open,
-  onToggle,
-}: Readonly<{ open: boolean; onToggle: () => void }>) {
+function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
   const { activeAgent } = useAgents();
-  const threadId = useAuiState((state) => state.threads.mainThreadId);
-  const { selections, setActiveThreadId, setSelection } = useThreadModels();
+  const { activeGroup } = useAgentGroups();
+  const threadModels = useThreadModelsOptional();
+  const threadId = threadModels?.activeThreadId ?? "";
+  const selections = threadModels?.selections ?? {};
+  const setSelection = threadModels?.setSelection ?? (() => {});
+  const [open, setOpen] = useState(false);
+  const [panelTab, setPanelTab] = useState<AssistantTab>("threads");
+  const rootRef = useRef<HTMLDivElement>(null);
   const key = threadModelKey(activeAgent.id, threadId);
   const saved = selections[key];
-  const model = saved?.model ?? activeAgent.model;
-  const runtime = saved?.cli ?? activeAgent.cli;
   useEffect(() => {
-    setActiveThreadId(threadId);
     if (threadId && !saved) {
       setSelection(key, {
         cli: activeAgent.cli,
@@ -167,35 +162,9 @@ function ModelSidebarButton({
     activeAgent.model,
     key,
     saved,
-    setActiveThreadId,
     setSelection,
     threadId,
   ]);
-  return (
-    <button
-      type="button"
-      className={`flex h-9 w-44 items-center gap-2 rounded-md border px-3 text-xs shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/30 ${open ? "border-primary bg-primary/10" : "border-border/60 bg-card/65 hover:bg-card"}`}
-      aria-label={open ? "Close model sidebar" : "Open model sidebar"}
-      aria-pressed={open}
-      onClick={onToggle}
-    >
-      <RuntimeIcon
-        runtime={modelProviderRuntime(model, runtime)}
-        className="size-5 rounded p-0.5"
-      />
-      <span className="min-w-0 flex-1 truncate text-left">{model}</span>
-      <ChevronDownIcon
-        className={`size-3.5 shrink-0 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
-      />
-    </button>
-  );
-}
-
-function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
-  const { agents, activeAgent, selectAgent } = useAgents();
-  const { activeGroup, clearActiveGroup } = useAgentGroups();
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -213,7 +182,7 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="agent-title-pill flex h-9 w-44 min-w-0 items-center gap-2 rounded-md border border-border/60 bg-card/65 pr-2 pl-1.5 shadow-sm hover:bg-card"
+        className="agent-title-pill flex h-9 w-44 min-w-0 items-center gap-2 rounded-full border border-border/60 bg-card/65 pr-2 pl-1.5 shadow-sm hover:bg-card"
       >
         <AgentAvatar
           agentId={activeAgent.id}
@@ -232,47 +201,13 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
           className={`size-3.5 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
         />
       </button>
-      {open && (
+      {open && threadModels && (
         <div
           role="dialog"
-          aria-label="Choose assistant and thread"
-          className="absolute top-11 left-1/2 z-50 grid w-[460px] -translate-x-1/2 grid-cols-[170px_1fr] overflow-hidden rounded-2xl border border-sidebar-border bg-popover text-popover-foreground shadow-2xl"
+          aria-label="Assistant panel"
+          className="absolute top-11 left-1/2 z-50 w-[500px] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-sidebar-border bg-popover text-popover-foreground shadow-2xl"
         >
-          <div className="border-r border-border/60 bg-muted/20 p-2">
-            <p className="px-2 py-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Assistants
-            </p>
-            <div className="grid gap-1">
-              {agents.map((agent) => (
-                <button
-                  key={agent.id}
-                  type="button"
-                  onClick={() => {
-                    clearActiveGroup();
-                    selectAgent(agent.id);
-                  }}
-                  className={`flex items-center gap-2 rounded-lg px-2 py-2 text-left text-xs ${agent.id === activeAgent.id ? "bg-accent text-accent-foreground" : "hover:bg-muted"}`}
-                >
-                  <AgentAvatar
-                    agentId={agent.id}
-                    body={agent.body}
-                    color={agent.color}
-                    className="mx-0.5 size-5"
-                  />
-                  <span className="truncate">{agent.name}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="min-w-0 p-2">
-            <div className="flex items-center justify-between px-2 py-1.5">
-              <p className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-                {activeGroup?.name ?? activeAgent.name} threads
-              </p>
-            </div>
-            <ThreadListNew className="mb-1 h-8 text-xs" />
-            <ThreadListItems className="max-h-72 overflow-y-auto" />
-          </div>
+          <AssistantPanel tab={panelTab} onTabChange={setPanelTab} />
         </div>
       )}
     </div>
@@ -281,22 +216,9 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
 
 export default function Titlebar({
   sidebarWidth = 192,
-  desktopOpen = false,
-  modelOpen = false,
-  onDesktopToggle,
-  onModelToggle,
-  activityOpen = false,
-  onActivityToggle,
 }: Readonly<{
   sidebarWidth?: number;
-  desktopOpen?: boolean;
-  modelOpen?: boolean;
-  onDesktopToggle?: () => void;
-  onModelToggle?: () => void;
-  activityOpen?: boolean;
-  onActivityToggle?: () => void;
 }>) {
-  const { activeAgent } = useAgents();
   const [online, setOnline] = useState(false);
   const [nativeFrame, setNativeFrame] = useState(
     () => window.desktopApi.windowControls.getTitlebarModeSync() === "native",
@@ -341,23 +263,23 @@ export default function Titlebar({
     <>
       {!nativeFrame && window.desktopApi.platform !== "darwin" && (
         <div className="liquid-titlebar drag fixed top-0 right-3 z-50 flex h-8 items-center justify-end bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
-          <div className="no-drag flex h-7 items-center gap-1 rounded-[8px] bg-card px-1">
+          <div className="no-drag flex h-7 items-center gap-1 rounded-full px-1.5">
             <button
-              className="flex size-6 items-center justify-center rounded-md hover:bg-muted"
+              className="flex size-6 items-center justify-center rounded-full hover:bg-muted"
               aria-label="Minimize"
               onClick={() => window.desktopApi.windowControls.minimize()}
             >
               <MinusIcon className="size-4" />
             </button>
             <button
-              className="flex size-6 items-center justify-center rounded-md hover:bg-muted"
+              className="flex size-6 items-center justify-center rounded-full hover:bg-muted"
               aria-label="Maximize or restore"
               onClick={() => window.desktopApi.windowControls.toggleMaximize()}
             >
               <SquareIcon className="size-3.5" />
             </button>
             <button
-              className="flex size-6 items-center justify-center rounded-md hover:bg-red-600 hover:text-white"
+              className="flex size-6 items-center justify-center rounded-full hover:bg-red-500 hover:text-white"
               aria-label="Close"
               onClick={() => window.desktopApi.windowControls.close()}
             >
@@ -366,50 +288,9 @@ export default function Titlebar({
           </div>
         </div>
       )}
-      <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center rounded-t-[8px] bg-sidebar text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
-        <div className="no-drag flex h-full w-full items-center justify-center gap-2 rounded-[8px] bg-card p-1">
+      <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center rounded-t-2xl bg-card text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
+        <div className="no-drag flex h-full w-full items-center justify-center gap-2 rounded-2xl p-1">
         <AgentThreadPicker online={online} />
-        {onModelToggle ? (
-          <ModelSidebarButton open={modelOpen} onToggle={onModelToggle} />
-        ) : (
-          <span className="flex h-9 w-44 items-center gap-2 truncate rounded-md border border-border/60 bg-card/65 px-3 text-xs text-muted-foreground shadow-sm">
-            <RuntimeIcon
-              runtime={modelProviderRuntime(activeAgent.model, activeAgent.cli)}
-              className="size-5 rounded p-0.5"
-            />
-            {activeAgent.model}
-          </span>
-        )}
-        {onDesktopToggle && (
-          <Button
-            type="button"
-            size="icon"
-            variant={desktopOpen ? "secondary" : "outline"}
-            className="rounded-md bg-card/65"
-            aria-label={
-              desktopOpen ? "Close desktop panel" : "Open desktop panel"
-            }
-            aria-pressed={desktopOpen}
-            onClick={onDesktopToggle}
-          >
-            <MonitorIcon />
-          </Button>
-        )}
-        {onActivityToggle && (
-          <Button
-            type="button"
-            size="icon"
-            variant={activityOpen ? "secondary" : "outline"}
-            className="rounded-md bg-card/65"
-            aria-label={
-              activityOpen ? "Close task activity" : "Open task activity"
-            }
-            aria-pressed={activityOpen}
-            onClick={onActivityToggle}
-          >
-            <ListChecksIcon />
-          </Button>
-        )}
         </div>
       </header>
     </>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 from pathlib import Path
 from unittest import TestCase
@@ -10,6 +11,9 @@ from utils.gateway.agents import AgentStore
 from utils.gateway.api import create_app
 from utils.gateway.composio_tools import ComposioTools
 from utils.gateway.settings import GatewaySettings
+
+os.environ.setdefault("MEMO_GATEWAY_TOKEN", "test-token")
+AUTH_HEADERS = {"Authorization": "Bearer test-token"}
 
 
 class AgentStoreTests(TestCase):
@@ -75,7 +79,8 @@ class AgentStoreTests(TestCase):
 
     def test_agent_crud_api(self) -> None:
         with TestClient(
-            create_app(GatewaySettings(), agent_store=AgentStore())
+            create_app(GatewaySettings(), agent_store=AgentStore()),
+            headers=AUTH_HEADERS,
         ) as client:
             response = client.post(
                 "/v1/agents",
@@ -123,7 +128,7 @@ class AgentStoreTests(TestCase):
             agent_store=AgentStore(),
             composio_tools=ComposioTools(Client()),
         )
-        with TestClient(app) as client:
+        with TestClient(app, headers=AUTH_HEADERS) as client:
             tools = client.post(
                 "/v1/composio/session-tools",
                 json={"user_id": "user_1", "toolkits": ["GitHub"]},

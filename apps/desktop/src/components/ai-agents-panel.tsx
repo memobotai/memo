@@ -11,6 +11,18 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
+// Backends with a CLI-driven sign-in launched by the desktop shell.
+const SIGN_IN_IDS = new Set([
+  "codex",
+  "claude",
+  "antigravity",
+  "opencode",
+  "hermes",
+  "cursor",
+  "grok-build",
+  "devin",
+]);
+
 export function AiAgentsPanel() {
   const [backends, setBackends] = useState<AgentBackendData[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -21,7 +33,7 @@ export function AiAgentsPanel() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      setBackends(await window.desktopApi.agents.backends());
+      setBackends(await window.desktopApi.agents.backends({ fast: false }));
       setError("");
     } catch (reason) {
       setError(
@@ -38,10 +50,7 @@ export function AiAgentsPanel() {
     setActionId(backend.id);
     setError("");
     try {
-      if (
-        (backend.id === "codex" || backend.id === "claude") &&
-        backend.installed
-      ) {
+      if (SIGN_IN_IDS.has(backend.id) && backend.installed) {
         await window.desktopApi.agents.signIn(backend.id);
       } else {
         await window.desktopApi.agents.openInstallGuide(backend.id);
@@ -99,7 +108,7 @@ export function AiAgentsPanel() {
           const expanded = selectedId === backend.id;
           const usable = backend.usable ?? backend.installed;
           const needsSignIn =
-            (backend.id === "codex" || backend.id === "claude") &&
+            SIGN_IN_IDS.has(backend.id) &&
             backend.installed &&
             backend.auth_status !== "ready" &&
             backend.auth_status !== "unknown";
@@ -162,7 +171,7 @@ export function AiAgentsPanel() {
                       {backend.auth_message}
                     </p>
                   )}
-                  {usable && backend.id !== "codex" && backend.id !== "claude" ? (
+                  {usable && !SIGN_IN_IDS.has(backend.id) ? (
                     <p className="text-xs text-muted-foreground">
                       Memo found this runtime. Configure its provider
                       credentials in the runtime when required.
@@ -175,8 +184,7 @@ export function AiAgentsPanel() {
                       disabled={actionId === backend.id}
                       onClick={() => void runAction(backend)}
                     >
-                      {backend.installed &&
-                      (backend.id === "codex" || backend.id === "claude") ? (
+                      {backend.installed && SIGN_IN_IDS.has(backend.id) ? (
                         <>
                           <LogInIcon /> Open sign-in
                         </>

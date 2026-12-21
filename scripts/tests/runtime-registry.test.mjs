@@ -15,6 +15,7 @@ const expected = [
   "cursor",
   "hermes",
   "pi",
+  "devin",
 ];
 
 test("frontend and gateway expose every supported agent runtime", () => {
@@ -53,13 +54,14 @@ test("Ollama models are discovered from the installed CLI", () => {
     "apps/desktop/src/agents/runtime-models.ts",
     "utf8",
   );
-  const createAgent = readFileSync(
-    "apps/desktop/src/agents/create-agent-dialog.tsx",
+  const picker = readFileSync(
+    "apps/desktop/src/agents/model-sidebar.tsx",
     "utf8",
   );
   assert.match(gateway, /_run_cli\(executable, "list"\)/);
   assert.match(gateway, /"models": self\.available_models/);
   assert.match(models, /backend\.models/);
-  assert.match(createAgent, /runtimeModels\.ollama/);
+  assert.match(picker, /runtimeModels\[rail\] \?\? railBackend\?\.models/);
+  assert.match(picker, /modelOptions\(/);
   assert.doesNotMatch(frontend, /llama3\.3|deepseek-r1/);
 });

@@ -64,7 +64,8 @@ contextBridge.exposeInMainWorld("desktopApi", {
   },
   agents: {
     list: () => ipcRenderer.invoke("agents:list"),
-    backends: () => ipcRenderer.invoke("agents:backends"),
+    backends: (options?: { fast?: boolean; refresh?: boolean }) =>
+      ipcRenderer.invoke("agents:backends", options),
     openInstallGuide: (backendId: string) =>
       ipcRenderer.invoke("agents:open-install-guide", backendId),
     signIn: (backendId: string) =>
@@ -85,6 +86,7 @@ contextBridge.exposeInMainWorld("desktopApi", {
   respondPermission: (response: { id: string; allowed: boolean }) =>
     ipcRenderer.send("permission:respond", response),
   getGatewayStatus: () => ipcRenderer.invoke("gateway:status"),
+  getRealtimeUrl: () => ipcRenderer.invoke("gateway:realtime-url"),
   getSystemHealth: () => ipcRenderer.invoke("system:health"),
   openCodexHelp: () => ipcRenderer.invoke("auth:open-codex-help"),
   restartGateway: () => ipcRenderer.invoke("gateway:restart"),
@@ -122,6 +124,10 @@ contextBridge.exposeInMainWorld("desktopApi", {
       ipcRenderer.invoke("resources:set", mode),
   },
   getComposioStatus: () => ipcRenderer.invoke("composio:status"),
+  pairing: {
+    createCode: () => ipcRenderer.invoke("pairing:create-code"),
+    revoke: () => ipcRenderer.invoke("pairing:revoke"),
+  },
   getComposioToolkits: (search = "") =>
     ipcRenderer.invoke("composio:toolkits", search),
   getComposioConnections: () => ipcRenderer.invoke("composio:connections"),

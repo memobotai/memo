@@ -21,9 +21,9 @@
   --destructive-foreground: #faf8f5;
   --border: #e7e0d8;
   --input: #e7e0d8;
-  --ring: #1e3a8a;
-  --brand: #1e3a8a;
-  --brand-foreground: #f8fafc;
+  --ring: #007aff;
+  --brand: #007aff;
+  --brand-foreground: #ffffff;
   --chart-1: #1e3a8a;
   --chart-2: #0f766e;
   --chart-3: #4d7c0f;
@@ -41,7 +41,7 @@
   --font-sans: "Segoe UI Variable", "SF Pro Text", system-ui, sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: "Cascadia Code", "SFMono-Regular", Menlo, monospace;
-  --radius: 8px;
+  --radius: 1rem;
   --tracking-normal: 0em;
   --spacing: 0.25rem;
   --shadow-2xs: 0 1px 2px hsl(30 12% 10% / 0.04);
@@ -56,10 +56,12 @@
   --shadow-offset-y: 2px;
   --letter-spacing: 0em;
   --memo-thread-max-width: 54rem;
-  --memo-composer-radius: 0.875rem;
+  --memo-composer-radius: 1.5rem;
   --memo-composer-padding: 0.5rem;
   --memo-composer-elevation: 0 1px 2px hsl(30 12% 10% / 0.06);
-  --user-bubble: var(--secondary);
+  --user-bubble: var(--brand);
+  --user-bubble-foreground: var(--brand-foreground);
+  --assistant-bubble: var(--muted);
 }
 
 .dark {
@@ -82,9 +84,9 @@
   --destructive-foreground: #f5f1ea;
   --border: #2c2823;
   --input: #3a342e;
-  --ring: #93c5fd;
-  --brand: #93c5fd;
-  --brand-foreground: #0b1220;
+  --ring: #0a84ff;
+  --brand: #0a84ff;
+  --brand-foreground: #ffffff;
   --chart-1: #93c5fd;
   --chart-2: #7dd3c0;
   --chart-3: #a3c46a;

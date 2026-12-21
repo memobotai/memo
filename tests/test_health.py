@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,10 +9,13 @@ from fastapi.testclient import TestClient
 from utils.gateway.api import create_app
 from utils.gateway.settings import GatewaySettings
 
+os.environ.setdefault("MEMO_GATEWAY_TOKEN", "test-token")
+AUTH_HEADERS = {"Authorization": "Bearer test-token"}
+
 
 class HealthTests(unittest.TestCase):
     def test_electron_renderer_can_reach_gateway(self) -> None:
-        with TestClient(create_app(GatewaySettings())) as client:
+        with TestClient(create_app(GatewaySettings()), headers=AUTH_HEADERS) as client:
             response = client.options(
                 "/v1/agents",
                 headers={
@@ -40,7 +44,7 @@ class HealthTests(unittest.TestCase):
                     "utils.codex_auth", fromlist=["CodexAuth"]
                 ).CodexAuth(auth_file),
             ):
-                with TestClient(create_app(GatewaySettings())) as client:
+                with TestClient(create_app(GatewaySettings()), headers=AUTH_HEADERS) as client:
                     response = client.get("/health/readiness")
 
         self.assertEqual(response.status_code, 200)

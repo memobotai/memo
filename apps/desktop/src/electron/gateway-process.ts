@@ -1,7 +1,15 @@
 import { app, ipcMain } from "electron";
 import { config as loadEnv } from "dotenv";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, copyFileSync, mkdirSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import os from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  copyFileSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 // Load .env for API keys if present
@@ -20,6 +28,31 @@ import {
 
 const DESKTOP_GATEWAY_PORT = process.env.MEMO_DESKTOP_GATEWAY_PORT ?? "4010";
 export const GATEWAY_BASE_URL = `http://127.0.0.1:${DESKTOP_GATEWAY_PORT}`;
+
+const GATEWAY_TOKEN_FILE = path.join(os.homedir(), ".memo", "gateway-token");
+
+// Shared secret authenticating every gateway call. MEMO_GATEWAY_TOKEN wins
+// (useful for gateways started outside the desktop app); otherwise the token
+// lives in ~/.memo/gateway-token, which the gateway reads when it runs without
+// the env var (auto-start service, manual `memo gateway`).
+export function getGatewayToken() {
+  const env = process.env.MEMO_GATEWAY_TOKEN?.trim();
+  if (env) return env;
+  try {
+    const existing = readFileSync(GATEWAY_TOKEN_FILE, "utf8").trim();
+    if (existing) return existing;
+  } catch {
+    // Missing or unreadable file — generate a fresh token below.
+  }
+  const token = randomBytes(32).toString("hex");
+  try {
+    mkdirSync(path.dirname(GATEWAY_TOKEN_FILE), { recursive: true });
+    writeFileSync(GATEWAY_TOKEN_FILE, `${token}\n`, { mode: 0o600 });
+  } catch {
+    // Without a persisted token the spawned gateway still gets it via env.
+  }
+  return token;
+}
 
 function sharedAgentStorePath() {
   return path.join(app.getPath("home"), ".memo", "agents.json");
@@ -254,6 +287,7 @@ async function startGateway() {
       ...resourceEnvironment(),
       GATEWAY_HOST: "127.0.0.1",
       GATEWAY_PORT: DESKTOP_GATEWAY_PORT,
+      MEMO_GATEWAY_TOKEN: getGatewayToken(),
       MEMO_SANDBOX_ROOT:
         getWorkspacePath() || path.join(app.getPath("userData"), "workspace"),
       MEMO_COMPUTER_ENABLED: "1",
@@ -388,6 +422,10 @@ export async function ensureGatewayRunning() {
 
 export function registerGatewayLifecycle() {
   ipcMain.handle("gateway:restart", () => restartManagedGateway());
+  ipcMain.handle("gateway:realtime-url", () => {
+    const wsBase = GATEWAY_BASE_URL.replace(/^http/, "ws");
+    return `${wsBase}/v1/realtime?token=${encodeURIComponent(getGatewayToken())}`;
+  });
   ipcMain.handle("gateway:status", async () => {
     const current = await probeGateway();
     if (current.running) {

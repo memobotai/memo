@@ -13,18 +13,13 @@ export const CLI_OPTIONS = [
   { id: "cursor", label: "Cursor Agent", defaultModel: "auto" },
   { id: "hermes", label: "Hermes Agent", defaultModel: "default" },
   { id: "pi", label: "Pi", defaultModel: "default" },
+  { id: "devin", label: "Devin CLI", defaultModel: "adaptive" },
 ] as const;
 
 export type CLIBackendId = (typeof CLI_OPTIONS)[number]["id"];
 
 const MODEL_OPTIONS: Readonly<Record<CLIBackendId, readonly string[]>> = {
-  codex: [
-    "gpt-5.6-luna",
-    "gpt-5.6-sol",
-    "gpt-6-sol",
-    "gpt-6.1-sol",
-    "gpt-6-astra",
-  ],
+  codex: ["gpt-6-luna", "gpt-5.6-luna"],
   claude: ["sonnet", "opus", "haiku"],
   antigravity: ["gemini-2.5-pro", "gemini-2.5-flash"],
   opencode: ["default"],
@@ -39,6 +34,7 @@ const MODEL_OPTIONS: Readonly<Record<CLIBackendId, readonly string[]>> = {
     "openrouter:anthropic/claude-sonnet-4",
   ],
   pi: ["default"],
+  devin: [],
 };
 
 export function modelOptions(

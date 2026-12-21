@@ -10,7 +10,7 @@ import { AGENT_PRESETS, type AgentPreset } from "@/agents/agent-presets";
 import { AGENT_STYLES } from "@/agents/agent-personality";
 import { useAgents, type AgentProfile } from "@/agents/agent-provider";
 import { CLI_OPTIONS, type CLIBackendId } from "@/agents/cli-options";
-import { useRuntimeModels } from "@/agents/runtime-models";
+import { RuntimeModelPicker } from "@/agents/model-sidebar";
 import { DEFAULT_AGENT_COLOR, moderatedAgentColor } from "@/agents/agent-color";
 import { COMPOSIO_TOOLKITS } from "@/agents/composio-options";
 import { ComposioPanel } from "@/components/composio-panel";
@@ -65,7 +65,6 @@ export function CreateAgentDialog({
   const [expression, setExpression] = useState<MascotExpression | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const runtimeModels = useRuntimeModels();
   const submitting = useRef(false);
 
   const choosePreset = (preset: AgentPreset) => {
@@ -389,63 +388,20 @@ export function CreateAgentDialog({
           )}
           {step === 4 && (
             <div className="grid gap-4">
-              <label className="grid gap-1.5 text-xs font-medium">
-                Runtime
-                <select
-                  value={cli}
-                  onChange={(event) => {
-                    const option = CLI_OPTIONS.find(
-                      (item) => item.id === event.target.value,
-                    );
-                    if (option) {
-                      setCli(option.id);
-                      setModel(
-                        runtimeModels[option.id]?.[0] ?? option.defaultModel,
-                      );
-                    }
-                  }}
-                  className="h-10 rounded-xl border border-input bg-background px-3 text-sm"
-                >
-                  {CLI_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grid gap-1.5 text-xs font-medium">
-                Model
-                {cli === "ollama" && runtimeModels.ollama?.length ? (
-                  <select
-                    value={model}
-                    onChange={(event) => setModel(event.target.value)}
-                    className="h-10 rounded-xl border border-input bg-background px-3 text-sm"
-                    required
-                  >
-                    {runtimeModels.ollama.map((name) => (
-                      <option key={name} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <Input
-                    value={model}
-                    onChange={(event) => setModel(event.target.value)}
-                    placeholder={
-                      cli === "ollama"
-                        ? "No downloaded Ollama models found"
-                        : "Model name"
-                    }
-                    required
+              <fieldset className="grid gap-2">
+                <legend className="text-xs font-medium">Runtime and model</legend>
+                <div className="flex h-[22rem] overflow-hidden rounded-xl border border-border/60">
+                  <RuntimeModelPicker
+                    value={{ cli, model }}
+                    onSelect={({ cli: nextCli, model: nextModel }) => {
+                      setCli(nextCli);
+                      setModel(nextModel);
+                    }}
+                    note="Applies when you save this agent."
+                    className="flex min-h-0 flex-1"
                   />
-                )}
-                {cli === "ollama" && (
-                  <span className="text-[10px] text-muted-foreground">
-                    Loaded from <code>ollama list</code>.
-                  </span>
-                )}
-              </label>
+                </div>
+              </fieldset>
               <fieldset className="grid gap-2">
                 <legend className="text-xs font-medium">Computer</legend>
                 <div className="grid grid-cols-3 gap-2">

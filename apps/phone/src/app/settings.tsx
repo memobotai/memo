@@ -3,11 +3,21 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
   useColorScheme,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { ChevronRight, RefreshCw, Server, Smartphone } from "lucide-react-native";
+import { useState } from "react";
+import {
+  ChevronRight,
+  KeyRound,
+  Link2,
+  Link2Off,
+  RefreshCw,
+  Server,
+  Smartphone,
+} from "lucide-react-native";
 import { usePhone } from "@/src/providers/phone-provider";
 import { colors, displayFont } from "@/src/theme";
 
@@ -15,8 +25,42 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const scheme = useColorScheme();
   const palette = colors[scheme === "dark" ? "dark" : "light"];
-  const { gatewayUrl, gatewayStatus, activeAgent, activeModel, refresh } =
+  const { gatewayUrl, gatewayStatus, activeAgent, activeModel, refresh, paired, pairWithCode, unpair } =
     usePhone();
+  const [code, setCode] = useState("");
+  const [pairing, setPairing] = useState(false);
+  const [pairError, setPairError] = useState("");
+
+  const submitCode = async () => {
+    const trimmed = code.trim();
+    if (!trimmed || pairing) return;
+    setPairing(true);
+    setPairError("");
+    try {
+      await pairWithCode(trimmed);
+      setCode("");
+    } catch (reason) {
+      setPairError(
+        reason instanceof Error ? reason.message : "Could not pair.",
+      );
+    } finally {
+      setPairing(false);
+    }
+  };
+
+  const removePairing = async () => {
+    setPairing(true);
+    setPairError("");
+    try {
+      await unpair();
+    } catch (reason) {
+      setPairError(
+        reason instanceof Error ? reason.message : "Could not unpair.",
+      );
+    } finally {
+      setPairing(false);
+    }
+  };
 
   return (
     <ScrollView
@@ -66,6 +110,82 @@ export default function SettingsScreen() {
           <Text style={[styles.actionText, { color: palette.foreground }]}>Refresh connection</Text>
           <ChevronRight size={16} color={palette.bubbleUser} />
         </Pressable>
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
+        PAIRING
+      </Text>
+      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <View style={styles.row}>
+          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
+            <KeyRound size={16} color={palette.bubbleUser} />
+          </View>
+          <View style={styles.rowCopy}>
+            <Text style={[styles.rowTitle, { color: palette.foreground }]}>
+              {paired ? "Paired with this gateway" : "Not paired"}
+            </Text>
+            <Text style={[styles.rowDetail, { color: palette.mutedForeground }]}>
+              {paired
+                ? "This device is authorized."
+                : "Enter the one-time code from Memo → Settings → Devices."}
+            </Text>
+          </View>
+        </View>
+        {paired ? (
+          <Pressable
+            onPress={() => void removePairing()}
+            disabled={pairing}
+            style={[styles.actionRow, { borderTopColor: palette.border }]}
+          >
+            <Link2Off size={16} color={palette.bubbleUser} />
+            <Text style={[styles.actionText, { color: palette.foreground }]}>
+              Unpair this device
+            </Text>
+          </Pressable>
+        ) : (
+          <View style={[styles.pairForm, { borderTopColor: palette.border }]}>
+            <TextInput
+              value={code}
+              onChangeText={setCode}
+              placeholder="Pairing code"
+              placeholderTextColor={palette.mutedForeground}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              editable={!pairing}
+              style={[
+                styles.codeInput,
+                {
+                  color: palette.foreground,
+                  borderColor: palette.border,
+                  backgroundColor: palette.background,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={() => void submitCode()}
+              disabled={pairing || !code.trim()}
+              style={[
+                styles.pairButton,
+                {
+                  backgroundColor:
+                    pairing || !code.trim()
+                      ? palette.mutedForeground
+                      : palette.bubbleUser,
+                },
+              ]}
+            >
+              <Link2 size={16} color={palette.card} />
+              <Text style={[styles.pairButtonText, { color: palette.card }]}>
+                {pairing ? "Pairing…" : "Pair"}
+              </Text>
+            </Pressable>
+            {pairError ? (
+              <Text style={[styles.pairError, { color: "#c0453e" }]}>
+                {pairError}
+              </Text>
+            ) : null}
+          </View>
+        )}
       </View>
 
       <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>ACTIVE SESSION</Text>
@@ -141,6 +261,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   actionText: { flex: 1, fontSize: 13, fontWeight: "700" },
+  pairForm: {
+    borderTopWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  codeInput: {
+    height: 44,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 15,
+    letterSpacing: 2,
+    textAlign: "center",
+  },
+  pairButton: {
+    height: 42,
+    borderRadius: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  pairButtonText: { fontSize: 13, fontWeight: "800" },
+  pairError: { fontSize: 11, fontWeight: "600" },
   summaryRow: {
     minHeight: 62,
     flexDirection: "row",

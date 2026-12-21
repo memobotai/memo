@@ -38,6 +38,7 @@
   --brand: #1e66f5;
   --brand-foreground: #eff1f5;
   --user-bubble: #d9e8e2;
+  --user-bubble-foreground: #4c4f69;
   --background: var(--sidebar);
 }
 
@@ -78,6 +79,7 @@
   --brand: #89b4fa;
   --brand-foreground: #11111b;
   --user-bubble: #163e39;
+  --user-bubble-foreground: #f6f6f6;
   --shadow-x: 0px;
   --shadow-y: 4px;
   --shadow-blur: 6px;

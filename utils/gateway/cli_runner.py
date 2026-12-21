@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
 import sys
 import tempfile
 import uuid
@@ -18,15 +17,15 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from utils.gateway.cli_backends import CLI_BACKENDS, executable_search_path
+from utils.gateway.cli_backends import CLI_BACKENDS
 from utils.gateway.sdk import SDKResponseStream
 from utils.model_sdk import _responses_input_to_messages
 
-RUNNER_BACKENDS = {"opencode", "hermes"}
+RUNNER_BACKENDS = {"opencode", "hermes", "cursor", "devin"}
 
 # Backends that also have a headless CLI runner used only when the preferred
 # SDK/provider path fails (e.g. no API key for the provider prefix).
-CLI_FALLBACK_BACKENDS = RUNNER_BACKENDS | {"claude", "codex"}
+CLI_FALLBACK_BACKENDS = RUNNER_BACKENDS | {"claude", "codex", "antigravity", "grok-build"}
 
 # CLI backends whose model ids are bare names served by a direct provider
 # endpoint; the gateway prefixes them so ProviderTransport can route.
@@ -34,7 +33,11 @@ CLI_PROVIDER_PREFIXES = {"ollama": "ollama", "lmstudio": "lmstudio"}
 
 # CLI backends with an official provider SDK path in the gateway; the bare
 # model id is prefixed so ProviderTransport picks the right provider.
-CLI_SDK_PREFIXES = {"claude": "anthropic"}
+CLI_SDK_PREFIXES = {
+    "claude": "anthropic",
+    "antigravity": "google",
+    "grok-build": "xai",
+}
 
 # Claude Code accepts aliases the Anthropic API does not; translate them for
 # the SDK path. Anything else passes through untouched.
@@ -54,6 +57,46 @@ def sdk_model_for_backend(backend_id: str, model: str) -> str:
 
 
 DEFAULT_TIMEOUT_S = 300
+
+
+def _workspace_slug(value: str) -> str:
+    slug = "".join(
+        char.lower() if char.isalnum() else "-" for char in value.strip()
+    )
+    while "--" in slug:
+        slug = slug.replace("--", "-")
+    return slug.strip("-") or "agent"
+
+
+def agent_workspace(agent: dict[str, Any] | None) -> Path | None:
+    """Per-agent scratch directory ``~/.memo/workspaces/<name>``.
+
+    CLI backends run with this as their working directory so each agent's
+    file work stays in its own folder. Returns None when no usable name is
+    present or the directory cannot be created.
+    """
+    agent = agent if isinstance(agent, dict) else {}
+    name = next(
+        (
+            value.strip()
+            for value in (agent.get("name"), agent.get("id"), agent.get("cli"))
+            if isinstance(value, str) and value.strip()
+        ),
+        "",
+    )
+    if not name:
+        return None
+    path = (
+        Path.home()
+        / ".memo"
+        / "workspaces"
+        / _workspace_slug(name)
+    )
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return path
 
 
 def _backend(backend_id: str):
@@ -202,12 +245,102 @@ def _codex_args(model: str | None, prompt: str, agent: dict[str, Any] | None) ->
     return args
 
 
+_AGY_PERMISSION_ARGS = {
+    "full_access": ["--dangerously-skip-permissions"],
+    # `auto` mode approves workspace edits and safe commands; risky actions
+    # are still soft-denied in headless mode.
+    "approve_for_me": ["--mode", "auto"],
+    "always_ask": [],
+}
+
+
+def _agy_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
+    # `agy -p --output-format stream-json` emits NDJSON: an init event,
+    # step_update events (agent_response steps carry text_delta), and a
+    # terminal result envelope with status/response/usage.
+    args = ["-p", prompt, "--output-format", "stream-json"]
+    if model and model != "default":
+        args += ["--model", model]
+    agent = agent if isinstance(agent, dict) else {}
+    args += _AGY_PERMISSION_ARGS.get(
+        str(agent.get("permissionMode") or "always_ask"), []
+    )
+    return args
+
+
+_CURSOR_PERMISSION_ARGS = {
+    "full_access": ["--force"],
+    "approve_for_me": ["--force"],
+    "always_ask": [],
+}
+
+
+def _cursor_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
+    # `cursor-agent -p` prints the reply to stdout; --force lets it apply
+    # file changes without prompting (there is no interactive prompt headless).
+    args = ["-p", prompt]
+    if model and model not in {"default", "auto"}:
+        args += ["--model", model]
+    agent = agent if isinstance(agent, dict) else {}
+    args += _CURSOR_PERMISSION_ARGS.get(
+        str(agent.get("permissionMode") or "always_ask"), []
+    )
+    return args
+
+
+_GROK_PERMISSION_ARGS = {
+    "full_access": ["--always-approve"],
+    "approve_for_me": [],
+    "always_ask": [],
+}
+
+
+def _grok_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
+    # `grok -p` prints the reply to stdout; --no-auto-update keeps CI-style
+    # runs from phoning home for update checks.
+    args = ["-p", prompt, "--no-auto-update"]
+    if model and model != "default":
+        args += ["--model", model]
+    agent = agent if isinstance(agent, dict) else {}
+    args += _GROK_PERMISSION_ARGS.get(
+        str(agent.get("permissionMode") or "always_ask"), []
+    )
+    return args
+
+
+_DEVIN_PERMISSION_ARGS = {
+    "full_access": ["--permission-mode", "dangerous"],
+    "approve_for_me": ["--permission-mode", "accept-edits"],
+    "always_ask": ["--permission-mode", "normal"],
+}
+
+
+def _devin_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
+    # `devin -p` prints the reply to stdout and exits; --permission-mode
+    # picks how much the agent may do without asking.
+    args = ["-p", prompt]
+    if model and model != "default":
+        args += ["--model", model]
+    agent = agent if isinstance(agent, dict) else {}
+    args += _DEVIN_PERMISSION_ARGS.get(
+        str(agent.get("permissionMode") or "always_ask"), []
+    )
+    return args
+
+
 _COMMANDS = {
     "opencode": _opencode_args,
     "hermes": _hermes_args,
     "claude": _claude_args,
     "codex": _codex_args,
+    "antigravity": _agy_args,
+    "cursor": _cursor_args,
+    "grok-build": _grok_args,
+    "devin": _devin_args,
 }
+
+# Backends whose headless mode prints plain text rather than JSONL events.
+_PLAIN_BACKENDS = {"cursor", "grok-build", "devin"}
 
 # Backends that receive Memo's tools through the local MCP server.
 _MCP_BACKENDS = {"opencode", "claude", "codex"}
@@ -276,7 +409,8 @@ class CLISDK:
         executable = backend.resolved_executable
         if executable is None:
             raise RuntimeError(
-                f"{backend.label} is not installed. {backend.install_command}"
+                f"{backend.label} is not installed. "
+                f"{backend.install_command_for_platform()}"
             )
         build = _COMMANDS.get(self.backend_id)
         if build is None:
@@ -304,6 +438,9 @@ class CLISDK:
 
         argv = [executable, *prompt_args]
         env = _cli_env(self.backend_id, self.agent)
+        workspace = agent_workspace(self.agent)
+        if workspace is not None:
+            env["MEMO_WORKSPACE"] = str(workspace)
         timeout = float(os.environ.get("MEMO_CLI_TIMEOUT_S", DEFAULT_TIMEOUT_S))
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -312,6 +449,7 @@ class CLISDK:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
+                cwd=str(workspace) if workspace is not None else None,
             )
         except OSError as exc:
             raise RuntimeError(f"Could not launch {backend.label}: {exc}") from exc
@@ -371,6 +509,7 @@ class CLISDK:
         result_event: dict[str, Any] | None = None
         error_detail = ""
         usage: dict[str, int] | None = None
+        agy_streamed: set[int] = set()
 
         async def drain() -> AsyncIterator[dict[str, Any]]:
             nonlocal saw_json, result_event, error_detail, usage
@@ -382,6 +521,15 @@ class CLISDK:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:
                     continue
+                if self.backend_id in _PLAIN_BACKENDS:
+                    # These CLIs print the reply as plain text on stdout.
+                    delta = line + "\n"
+                    text_parts.append(delta)
+                    yield {
+                        "type": "response.output_text.delta",
+                        "delta": delta,
+                    }
+                    continue
                 try:
                     event = json.loads(line)
                 except json.JSONDecodeError:
@@ -389,6 +537,42 @@ class CLISDK:
                 if not isinstance(event, dict):
                     continue
                 saw_json = True
+                if self.backend_id == "antigravity":
+                    # agy stream-json events carry an `event` kind field:
+                    # init, step_update, and a terminal result envelope.
+                    kind = event.get("event")
+                    if kind == "result":
+                        inner = event.get("result")
+                        if isinstance(inner, dict):
+                            result_event = inner
+                    elif kind == "step_update":
+                        step = event.get("step_update")
+                        if (
+                            isinstance(step, dict)
+                            and step.get("step_type") == "agent_response"
+                        ):
+                            index = step.get("step_index")
+                            delta = step.get("text_delta")
+                            state = step.get("state")
+                            # ACTIVE events carry partial fragments; DONE
+                            # repeats the step's full text, so it is only
+                            # used when nothing streamed for that step.
+                            emit = (
+                                state == "ACTIVE"
+                                or (
+                                    state == "DONE"
+                                    and index not in agy_streamed
+                                )
+                            )
+                            if emit and isinstance(delta, str) and delta:
+                                if isinstance(index, int):
+                                    agy_streamed.add(index)
+                                text_parts.append(delta)
+                                yield {
+                                    "type": "response.output_text.delta",
+                                    "delta": delta,
+                                }
+                    continue
                 event_type = event.get("type")
                 if event_type == "result" and (
                     self.backend_id == "claude"
@@ -493,12 +677,24 @@ class CLISDK:
                 or f"exit code {result_event['exit_code']}"
             )
             raise RuntimeError(f"{self.backend_id} failed: {detail}")
+        if (
+            self.backend_id == "antigravity"
+            and isinstance(result_event, dict)
+            and str(result_event.get("status") or "").upper() not in ("", "SUCCESS")
+        ):
+            detail = (
+                result_event.get("error")
+                or result_event.get("response")
+                or stderr.strip()[-300:]
+                or f"agy reported {result_event.get('status')}."
+            )
+            raise RuntimeError(f"{self.backend_id} failed: {detail}")
 
         text = "".join(text_parts)
         if not text.strip() and isinstance(result_event, dict):
-            # stream-json `text`/`result` envelopes carry the whole reply when
-            # deltas were not emitted (e.g. replay_gap).
-            for key in ("text", "result"):
+            # stream-json `text`/`result`/`response` envelopes carry the whole
+            # reply when deltas were not emitted (e.g. replay_gap).
+            for key in ("text", "result", "response"):
                 fallback = result_event.get(key)
                 if isinstance(fallback, str) and fallback.strip():
                     text = fallback

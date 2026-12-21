@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import {
   ensureGatewayRunning,
   GATEWAY_BASE_URL,
+  getGatewayToken,
   restartManagedGateway,
 } from "./gateway-process";
 import {
@@ -344,7 +345,10 @@ export function registerVirtualDesktop() {
   ipcMain.handle("virtual-desktop:preview", async (_event, target: "local_vm" | "vps" = "local_vm") => {
     await ensureGatewayRunning();
     const response = await fetch(`${GATEWAY_BASE_URL}/v1/desktop/preview?target=${target}`, {
-      headers: { "X-Memo-Desktop": "1" },
+      headers: {
+        Authorization: `Bearer ${getGatewayToken()}`,
+        "X-Memo-Desktop": "1",
+      },
       signal: AbortSignal.timeout(10_000),
     });
     const payload = (await response.json()) as {

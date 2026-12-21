@@ -12,14 +12,26 @@ import { ContextMenu } from "@/components/ui/context-menu";
 import { isActiveComposioStatus } from "@/agents/composio-status";
 import { AvatarEditor } from "@/agents/avatar-editor";
 import { useAvatarExtras } from "@/agents/avatar-extras";
+import { RuntimeModelPicker } from "@/agents/model-sidebar";
+import type { CLIBackendId } from "@/agents/cli-options";
 
 export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {
-  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, duplicateAgent, deleteAgent } =
+  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, updateAgentModel, updateAgentRuntime, duplicateAgent, deleteAgent } =
     useAgents();
   const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
   const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
   const settings = useBotSettings(editingAgent);
   const extras = useAvatarExtras((state) => state.extras[editingAgent.id]);
+  const selectRuntimeModel = async (next: {
+    cli: CLIBackendId;
+    model: string;
+  }) => {
+    if (next.cli === editingAgent.cli) {
+      await updateAgentModel(editingAgent.id, next.model);
+    } else {
+      await updateAgentRuntime(editingAgent.id, next.cli, next.model);
+    }
+  };
   const [connectedApps, setConnectedApps] = useState<string[]>([]);
   const [connectionError, setConnectionError] = useState("");
   const profiles = [activeAgent, ...agents].filter(
@@ -179,6 +191,21 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
           )}
         </div>
       </div>
+
+      <fieldset className="grid gap-2 border border-border p-3">
+        <legend className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+          Runtime and model
+        </legend>
+        <div className="flex h-[20rem] overflow-hidden rounded-lg border border-border/60">
+          <RuntimeModelPicker
+            key={editingAgent.id}
+            value={{ cli: editingAgent.cli, model: editingAgent.model }}
+            onSelect={selectRuntimeModel}
+            note={`Changes apply immediately to ${editingAgent.name}.`}
+            className="flex min-h-0 flex-1"
+          />
+        </div>
+      </fieldset>
 
       <div className="grid gap-1.5 text-xs font-medium">
         <span className="text-muted-foreground">Bot avatar</span>

@@ -195,6 +195,8 @@ const createModelAdapter = (
     const request = {
       id: requestId,
       agent: {
+        id: agent.id,
+        name: agent.name,
         cli: agent.cli,
         model: agent.model,
         composioEnabled:
@@ -465,7 +467,13 @@ function RuntimeSessionContent({
     model: saved?.model ?? primaryAgent.model,
   };
   const permissionModeOverride = saved?.permissionMode;
-  const effectiveMembers = groupName ? members : [effectiveAgent];
+  const effectiveMembers = groupName
+    ? members.map((member) => ({
+        ...member,
+        cli: saved?.cli ?? member.cli,
+        model: saved?.model ?? member.model,
+      }))
+    : [effectiveAgent];
   const membersRef = useRef(effectiveMembers);
   membersRef.current = effectiveMembers;
   const modelAdapter = useMemo<ChatModelAdapter>(

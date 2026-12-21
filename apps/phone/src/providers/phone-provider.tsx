@@ -1,6 +1,12 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "axios";
 import {
+  clearPairedGatewayToken,
+  GATEWAY_TOKEN_STORAGE_KEY,
+  gatewayAuthHeaders,
+  setPairedGatewayToken,
+} from "@/src/gateway-auth";
+import {
   createContext,
   useCallback,
   useContext,
@@ -33,6 +39,9 @@ type PhoneState = Readonly<{
   selectAgent: (agentId: string) => void;
   selectModel: (model: string) => void;
   refresh: () => Promise<void>;
+  paired: boolean;
+  pairWithCode: (code: string) => Promise<void>;
+  unpair: () => Promise<void>;
 }>;
 
 const fallbackAgent: PhoneAgent = {
@@ -61,6 +70,7 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
   ]);
   const [activeAgentId, setActiveAgentId] = useState("memo");
   const [activeModel, setActiveModel] = useState(fallbackAgent.model);
+  const [paired, setPaired] = useState(false);
 
   const refresh = useCallback(async () => {
     setGatewayStatus("checking");
@@ -68,6 +78,7 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
       baseURL: gatewayUrl,
       timeout: 8000,
       validateStatus: () => true,
+      headers: gatewayAuthHeaders(),
     });
 
     try {
@@ -114,10 +125,15 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
     void Promise.all([
       AsyncStorage.getItem(AGENT_KEY),
       AsyncStorage.getItem(MODEL_KEY),
-    ]).then(([agentId, model]) => {
+      AsyncStorage.getItem(GATEWAY_TOKEN_STORAGE_KEY),
+    ]).then(([agentId, model, token]) => {
       if (!mounted) return;
       if (agentId) setActiveAgentId(agentId);
       if (model) setActiveModel(model);
+      if (token) {
+        setPairedGatewayToken(token);
+        setPaired(true);
+      }
     });
     const timer = setTimeout(() => {
       void refresh();
@@ -146,6 +162,36 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
     void AsyncStorage.setItem(MODEL_KEY, model);
   }, []);
 
+  const pairWithCode = useCallback(
+    async (code: string) => {
+      const client = create({
+        baseURL: gatewayUrl,
+        timeout: 8000,
+        validateStatus: () => true,
+      });
+      const response = await client.post("/v1/pair", { code: code.trim() });
+      if (response.status < 200 || response.status >= 300) {
+        const detail = (response.data as { detail?: string } | undefined)
+          ?.detail;
+        throw new Error(detail ?? "Invalid or expired pairing code.");
+      }
+      const token = (response.data as { token?: string })?.token;
+      if (!token) throw new Error("Gateway did not return a token.");
+      setPairedGatewayToken(token);
+      await AsyncStorage.setItem(GATEWAY_TOKEN_STORAGE_KEY, token);
+      setPaired(true);
+      await refresh();
+    },
+    [gatewayUrl, refresh],
+  );
+
+  const unpair = useCallback(async () => {
+    clearPairedGatewayToken();
+    await AsyncStorage.removeItem(GATEWAY_TOKEN_STORAGE_KEY);
+    setPaired(false);
+    await refresh();
+  }, [refresh]);
+
   const activeAgent =
     agents.find((agent) => agent.id === activeAgentId) ?? fallbackAgent;
 
@@ -160,6 +206,9 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
       selectAgent,
       selectModel,
       refresh,
+      paired,
+      pairWithCode,
+      unpair,
     }),
     [
       gatewayUrl,
@@ -171,6 +220,9 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
       selectAgent,
       selectModel,
       refresh,
+      paired,
+      pairWithCode,
+      unpair,
     ],
   );
 

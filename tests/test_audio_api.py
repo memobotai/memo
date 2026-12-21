@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from unittest import TestCase
 
@@ -6,6 +7,9 @@ from fastapi.testclient import TestClient
 from utils.gateway.api import create_app
 from utils.gateway.settings import GatewaySettings
 from utils.tools.openai_speech import OpenAI_STT, OpenAI_TTS
+
+os.environ.setdefault("MEMO_GATEWAY_TOKEN", "test-token")
+AUTH_HEADERS = {"Authorization": "Bearer test-token"}
 
 
 class FakeSTT:
@@ -43,7 +47,8 @@ class AudioApiTests(TestCase):
                 GatewaySettings(),
                 stt_tool=self.stt,
                 tts_tool=self.tts,
-            )
+            ),
+            headers=AUTH_HEADERS,
         )
 
     def test_openai_compatible_transcription_endpoint(self) -> None:

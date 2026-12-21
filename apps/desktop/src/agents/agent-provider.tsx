@@ -213,6 +213,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         "cursor",
         "hermes",
         "pi",
+        "devin",
       ].includes(saved)
       ? (saved as CLIBackendId)
       : DEFAULT_AGENT.cli;
@@ -367,7 +368,9 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       }
       let name = `${source.name} copy`;
       while (names.has(name.toLowerCase())) name = `${name} copy`;
-      const { id: _id, builtIn: _builtIn, ...profile } = source;
+      const { id: sourceId, builtIn: sourceBuiltIn, ...profile } = source;
+      void sourceId;
+      void sourceBuiltIn;
       await createAgent({
         ...profile,
         name,

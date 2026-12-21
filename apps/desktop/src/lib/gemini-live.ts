@@ -47,8 +47,8 @@ export class GeminiLiveConnection {
     this.emit("stateChange");
 
     try {
-      // Connect to gateway's realtime endpoint
-      const wsUrl = `ws://127.0.0.1:4010/v1/realtime`;
+      // Connect to gateway's realtime endpoint (URL carries the auth token)
+      const wsUrl = await window.desktopApi.getRealtimeUrl();
       this.ws = new WebSocket(wsUrl);
 
       this.ws.onopen = () => {
