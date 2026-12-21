@@ -58,8 +58,7 @@ jobs:
         run: pnpm lint
         working-directory: apps/desktop
       - name: Build desktop
-        run: npx --no-install vite build
-        working-directory: apps/desktop
+        run: pnpm --filter @memo/desktop exec vite build
       - name: Package the macOS application bundle
         if: matrix.os == 'macos-latest'
         run: pnpm package
