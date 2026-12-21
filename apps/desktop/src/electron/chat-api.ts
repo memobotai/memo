@@ -171,6 +171,8 @@ type AgentBackendPayload = {
   id: string;
   install_url: string;
   resolved_executable: string | null;
+  sdk_ready?: boolean;
+  usable?: boolean;
   models: string[];
 };
 
@@ -635,18 +637,21 @@ export function registerChatApi() {
   );
 
   ipcMain.handle("agents:sign-in", async (_event, backendId: unknown) => {
-    if (backendId !== "codex")
+    if (backendId !== "codex" && backendId !== "claude") {
       throw new Error("This runtime has no sign-in action.");
+    }
     const backend = (await agentBackends()).find(
       (item) => item.id === backendId,
     );
     if (!backend?.resolved_executable) {
-      throw new Error("Install Codex CLI before signing in.");
+      throw new Error(`Install ${backendId === "codex" ? "Codex" : "Claude Code"} CLI before signing in.`);
     }
+    const loginCommand =
+      backendId === "codex" ? "login" : "auth login";
     await launchTerminalCommand(
       process.platform === "win32"
-        ? `"${backend.resolved_executable}" login`
-        : `'${backend.resolved_executable.replaceAll("'", `'\\''`)}' login`,
+        ? `"${backend.resolved_executable}" ${loginCommand}`
+        : `'${backend.resolved_executable.replaceAll("'", `'\\''`)}' ${loginCommand}`,
     );
     return { launched: true };
   });

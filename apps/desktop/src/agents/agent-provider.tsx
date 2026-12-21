@@ -50,7 +50,7 @@ type AgentContextValue = Readonly<{
   reload: () => void;
   activeAgent: AgentProfile;
   selectAgent: (id: string) => void;
-  createAgent: (agent: NewAgent) => Promise<void>;
+  createAgent: (agent: NewAgent) => Promise<AgentProfile>;
   updateAgent: (id: string, agent: NewAgent) => Promise<void>;
   duplicateAgent: (id: string) => Promise<void>;
   deleteAgent: (id: string) => Promise<void>;
@@ -326,6 +326,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       if (!created) throw new Error("The gateway returned an invalid agent.");
       persist([...agents.filter((item) => item.id !== created.id), created]);
       selectAgent(created.id);
+      return created;
     },
     [agents, persist, selectAgent],
   );
@@ -398,7 +399,11 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         await window.desktopApi.agents.update(id, { computerTarget }),
       );
       if (!updated) throw new Error("The gateway returned an invalid agent.");
-      persist(agents.map((agent) => (agent.id === id ? updated : agent)));
+      persist(
+        agents.map((agent) =>
+          agent.id === id ? { ...updated, body: agent.body } : agent,
+        ),
+      );
     },
     [agents, persist],
   );
@@ -416,7 +421,11 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         await window.desktopApi.agents.update(id, { model: value }),
       );
       if (!updated) throw new Error("The gateway returned an invalid agent.");
-      persist(agents.map((agent) => (agent.id === id ? updated : agent)));
+      persist(
+        agents.map((agent) =>
+          agent.id === id ? { ...updated, body: agent.body } : agent,
+        ),
+      );
     },
     [agents, persist],
   );
@@ -436,7 +445,11 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         await window.desktopApi.agents.update(id, { cli, model: value }),
       );
       if (!updated) throw new Error("The gateway returned an invalid agent.");
-      persist(agents.map((agent) => (agent.id === id ? updated : agent)));
+      persist(
+        agents.map((agent) =>
+          agent.id === id ? { ...updated, body: agent.body } : agent,
+        ),
+      );
     },
     [agents, persist],
   );
@@ -452,7 +465,11 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         await window.desktopApi.agents.update(id, { color }),
       );
       if (!updated) throw new Error("The gateway returned an invalid agent.");
-      persist(agents.map((agent) => (agent.id === id ? updated : agent)));
+      persist(
+        agents.map((agent) =>
+          agent.id === id ? { ...updated, body: agent.body } : agent,
+        ),
+      );
     },
     [agents, persist],
   );
@@ -491,7 +508,11 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
           await window.desktopApi.agents.update(id, { bot }),
         );
         if (!updated) throw new Error("The gateway returned an invalid agent.");
-        persist(agents.map((item) => (item.id === id ? updated : item)));
+        persist(
+          agents.map((item) =>
+            item.id === id ? { ...updated, body: item.body } : item,
+          ),
+        );
       }
     },
     [agents, builtInAgent, persist],

@@ -234,6 +234,8 @@ declare global {
     native_tools_policy: string;
     installed: boolean;
     resolved_executable: string | null;
+    sdk_ready: boolean;
+    usable: boolean;
     install_url: string;
     install_command: string;
     auth_status: "ready" | "expired" | "missing" | "invalid" | "unknown";

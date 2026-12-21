@@ -219,16 +219,24 @@ def create_app(
         if route.reasoning_effort and "reasoning" not in routed_payload:
             routed_payload["reasoning"] = {"effort": route.reasoning_effort}
 
-        from .cli_runner import CLI_PROVIDER_PREFIXES, RUNNER_BACKENDS
+        from .cli_runner import (
+            CLI_FALLBACK_BACKENDS,
+            CLI_PROVIDER_PREFIXES,
+            CLI_SDK_PREFIXES,
+            RUNNER_BACKENDS,
+            sdk_model_for_backend,
+        )
 
         agent = payload.get("memo_agent")
         primary_model = route.model
         cli_backend: str | None = None
+        cli_model: str | None = None
         if isinstance(agent, dict):
             requested = agent.get("model")
             cli_backend = agent.get("cli") if isinstance(agent.get("cli"), str) else None
             if isinstance(requested, str) and requested.strip():
                 requested = requested.strip()
+                cli_model = requested
                 prefix = re.split(r"[/:]", requested, maxsplit=1)[0].lower()
                 if cli_backend in RUNNER_BACKENDS:
                     # Runner CLIs take their own model ids verbatim.
@@ -237,6 +245,11 @@ def create_app(
                     primary_model = requested
                 elif cli_backend == "codex":
                     primary_model = f"chatgpt/{requested}"
+                elif cli_backend in CLI_SDK_PREFIXES:
+                    primary_model = (
+                        f"{CLI_SDK_PREFIXES[cli_backend]}/"
+                        f"{sdk_model_for_backend(cli_backend, requested)}"
+                    )
                 elif cli_backend in CLI_PROVIDER_PREFIXES:
                     primary_model = (
                         f"{CLI_PROVIDER_PREFIXES[cli_backend]}/{requested}"
@@ -260,6 +273,35 @@ def create_app(
                 interactive_permissions=interactive_permissions,
             )
         except Exception:
+            # SDK/provider path failed (e.g. missing API key). Backends with a
+            # headless CLI runner retry through the CLI itself, which uses the
+            # CLI's own sign-in, before falling back to the routed model.
+            if (
+                cli_backend in CLI_FALLBACK_BACKENDS
+                and cli_backend not in RUNNER_BACKENDS
+                and cli_model
+            ):
+                from .cli_runner import CLISDK
+
+                logging.getLogger("memo.cli").warning(
+                    "Provider path failed for %s; falling back to the %s CLI.",
+                    cli_backend,
+                    cli_backend,
+                )
+                try:
+                    return await dispatch_response(
+                        CLISDK(cli_backend, cli_model, agent=agent),
+                        routed_payload,
+                        allow_browser=allow_browser,
+                        allow_computer=allow_computer,
+                        interactive_permissions=interactive_permissions,
+                    )
+                except Exception:
+                    logging.getLogger("memo.cli").warning(
+                        "CLI fallback for %s failed; trying route fallback.",
+                        cli_backend,
+                        exc_info=True,
+                    )
             if not route.fallback_model or route.fallback_model == route.model:
                 raise
             logging.getLogger("memo.router").warning(

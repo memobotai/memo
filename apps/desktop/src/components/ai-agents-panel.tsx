@@ -38,7 +38,10 @@ export function AiAgentsPanel() {
     setActionId(backend.id);
     setError("");
     try {
-      if (backend.installed && backend.id === "codex") {
+      if (
+        (backend.id === "codex" || backend.id === "claude") &&
+        backend.installed
+      ) {
         await window.desktopApi.agents.signIn(backend.id);
       } else {
         await window.desktopApi.agents.openInstallGuide(backend.id);
@@ -94,13 +97,15 @@ export function AiAgentsPanel() {
       <div className="grid grid-cols-2 gap-2">
         {backends.map((backend) => {
           const expanded = selectedId === backend.id;
+          const usable = backend.usable ?? backend.installed;
           const needsSignIn =
-            backend.id === "codex" &&
+            (backend.id === "codex" || backend.id === "claude") &&
             backend.installed &&
-            backend.auth_status !== "ready";
+            backend.auth_status !== "ready" &&
+            backend.auth_status !== "unknown";
           const StatusIcon = needsSignIn
             ? CircleAlertIcon
-            : backend.installed
+            : usable
               ? CheckCircle2Icon
               : CircleDashedIcon;
           return (
@@ -118,7 +123,7 @@ export function AiAgentsPanel() {
                   className={`size-5 shrink-0 ${
                     needsSignIn
                       ? "text-amber-500"
-                      : backend.installed
+                      : usable
                         ? "text-primary"
                         : "text-muted-foreground"
                   }`}
@@ -130,8 +135,10 @@ export function AiAgentsPanel() {
                   <p className="truncate text-xs text-muted-foreground">
                     {needsSignIn
                       ? "Installed · sign-in required"
-                      : backend.installed
-                        ? "Installed and ready"
+                      : usable
+                        ? backend.sdk_ready && !backend.installed
+                          ? "Ready without the CLI"
+                          : "Installed and ready"
                         : `Install ${backend.executable} to connect`}
                   </p>
                 </div>
@@ -155,7 +162,7 @@ export function AiAgentsPanel() {
                       {backend.auth_message}
                     </p>
                   )}
-                  {backend.installed && backend.id !== "codex" ? (
+                  {usable && backend.id !== "codex" && backend.id !== "claude" ? (
                     <p className="text-xs text-muted-foreground">
                       Memo found this runtime. Configure its provider
                       credentials in the runtime when required.
@@ -168,9 +175,10 @@ export function AiAgentsPanel() {
                       disabled={actionId === backend.id}
                       onClick={() => void runAction(backend)}
                     >
-                      {backend.installed ? (
+                      {backend.installed &&
+                      (backend.id === "codex" || backend.id === "claude") ? (
                         <>
-                          <LogInIcon /> Open Codex sign-in
+                          <LogInIcon /> Open sign-in
                         </>
                       ) : (
                         <>

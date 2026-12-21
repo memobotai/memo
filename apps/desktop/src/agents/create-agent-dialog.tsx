@@ -25,8 +25,10 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { DEFAULT_MASCOT_BODY, MASCOT_BODIES, type MascotBodyId } from "@/agents/mascot-bodies";
-import { MascotAvatar } from "@/agents/mascot-body";
+import { DEFAULT_MASCOT_BODY, type MascotBodyId } from "@/agents/mascot-bodies";
+import { AvatarEditor } from "@/agents/avatar-editor";
+import { useAvatarExtras } from "@/agents/avatar-extras";
+import type { MascotExpression } from "@/agents/mascot-body";
 
 export function CreateAgentDialog({
   onboarding = false,
@@ -59,6 +61,8 @@ export function CreateAgentDialog({
   >("host");
   const [composioToolkits, setComposioToolkits] = useState<string[]>([]);
   const [body, setBody] = useState<MascotBodyId>(DEFAULT_MASCOT_BODY);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [expression, setExpression] = useState<MascotExpression | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const runtimeModels = useRuntimeModels();
@@ -83,6 +87,8 @@ export function CreateAgentDialog({
     setComputerTarget("host");
     setComposioToolkits([]);
     setBody(DEFAULT_MASCOT_BODY);
+    setAvatarUrl(null);
+    setExpression(null);
     setError("");
   };
   useEffect(() => {
@@ -102,6 +108,9 @@ export function CreateAgentDialog({
     setComputerTarget(agent.computerTarget);
     setComposioToolkits([...agent.composioToolkits]);
     setBody(agent.body);
+    const extras = useAvatarExtras.getState().extras[agent.id];
+    setAvatarUrl(extras?.avatarUrl ?? null);
+    setExpression(extras?.expression ?? null);
     setError("");
   }, [agent]);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -144,9 +153,12 @@ export function CreateAgentDialog({
           body,
           bot: agent.bot,
         });
+        const extras = useAvatarExtras.getState();
+        extras.setAvatarUrl(agent.id, avatarUrl);
+        extras.setExpression(agent.id, expression);
         onClose?.();
       } else {
-        await createAgent({
+        const created = await createAgent({
           name: name.trim(),
           role: role.trim(),
           description: description.trim(),
@@ -162,6 +174,9 @@ export function CreateAgentDialog({
           computerTarget,
           body,
         });
+        const extras = useAvatarExtras.getState();
+        extras.setAvatarUrl(created.id, avatarUrl);
+        extras.setExpression(created.id, expression);
         setOpen(false);
         reset();
       }
@@ -331,24 +346,16 @@ export function CreateAgentDialog({
                 <legend className="mb-2 text-xs font-medium">
                   Avatar
                 </legend>
-                <div className="grid grid-cols-5 gap-2 sm:grid-cols-9">
-                  {Object.values(MASCOT_BODIES).map((mascotBody) => (
-                    <button
-                      key={mascotBody.id}
-                      type="button"
-                      onClick={() => setBody(mascotBody.id)}
-                      className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-xs transition-colors ${
-                        body === mascotBody.id
-                          ? "border-primary bg-primary/10 text-primary"
-                          : "border-border hover:bg-muted text-muted-foreground"
-                      }`}
-                      title={mascotBody.name}
-                    >
-                      <MascotAvatar body={mascotBody.id} color={color} />
-                      <span className="text-[10px]">{mascotBody.name}</span>
-                    </button>
-                  ))}
-                </div>
+                <AvatarEditor
+                  body={body}
+                  color={color}
+                  avatarUrl={avatarUrl}
+                  expression={expression}
+                  onBody={setBody}
+                  onColor={setColor}
+                  onAvatarUrl={setAvatarUrl}
+                  onExpression={setExpression}
+                />
               </fieldset>
             </div>
           )}

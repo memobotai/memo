@@ -15,7 +15,7 @@
 import { z } from "zod";
 
 /** Every selectable body id, in the order the picker shows them. */
-export const MASCOT_BODY_IDS = ["blob", "circle", "squircle", "capsule", "drop", "shield", "hexagon", "diamond", "star", "bean", "arch", "cloud", "ring", "mascot", "pc"] as const;
+export const MASCOT_BODY_IDS = ["blob", "circle", "squircle", "capsule", "drop", "shield", "hexagon", "diamond", "star", "bean", "arch", "cloud", "ring", "mascot", "pc", "fuzzy", "plush"] as const;
 
 export type MascotBodyId = (typeof MASCOT_BODY_IDS)[number];
 
@@ -172,6 +172,22 @@ export const MASCOT_BODIES: Record<MascotBodyId, MascotBody> = {
     body: "<g fill=\"{{GRADIENT}}\"><rect x=\"26\" y=\"26\" width=\"148\" height=\"106\" rx=\"14\"/><path d=\"M90 132h20l3 24h-26z\"/><rect x=\"54\" y=\"156\" width=\"92\" height=\"16\" rx=\"8\"/></g><rect x=\"40\" y=\"40\" width=\"120\" height=\"76\" rx=\"8\" fill=\"#000000\" fill-opacity=\"0.16\"/><circle cx=\"147\" cy=\"124\" r=\"3\" fill=\"#34d399\"/>",
     clip: "<g><rect x=\"26\" y=\"26\" width=\"148\" height=\"106\" rx=\"14\"/><path d=\"M90 132h20l3 24h-26z\"/><rect x=\"54\" y=\"156\" width=\"92\" height=\"16\" rx=\"8\"/></g>",
     anchor: { x: 100, y: 70, scale: 1.6 },
+  },
+  fuzzy: {
+    id: "fuzzy",
+    name: "Fuzzy",
+    fit: "translate(0 0) scale(1)",
+    body: "<circle cx=\"100\" cy=\"100\" r=\"90\" fill=\"{{GRADIENT}}\"/>",
+    clip: "<circle cx=\"100\" cy=\"100\" r=\"90\"/>",
+    anchor: { x: 100, y: 100, scale: 1 },
+  },
+  plush: {
+    id: "plush",
+    name: "Plush",
+    fit: "translate(0 0) scale(1)",
+    body: "<circle cx=\"100\" cy=\"100\" r=\"90\" fill=\"{{GRADIENT}}\"/>",
+    clip: "<circle cx=\"100\" cy=\"100\" r=\"90\"/>",
+    anchor: { x: 100, y: 100, scale: 1 },
   },
 };
 

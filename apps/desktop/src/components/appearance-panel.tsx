@@ -16,7 +16,7 @@ import {
 } from "@/theme";
 
 const choices = [
-  { id: "system" as const, label: "System", description: "Match your computer", icon: LaptopIcon },
+  { id: "system" as const, label: "System", description: "Match your computer — Catppuccin", icon: LaptopIcon },
   { id: "light" as const, label: "Light", description: "Use the light theme", icon: SunIcon },
   { id: "dark" as const, label: "Dark", description: "Use the dark theme", icon: MoonIcon },
   { id: "catppuccin" as const, label: "Catppuccin", description: "Mocha in dark mode · Latte in light mode", icon: PaletteIcon },

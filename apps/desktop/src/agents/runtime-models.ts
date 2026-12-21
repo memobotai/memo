@@ -11,7 +11,7 @@ const load = () => {
   return pending;
 };
 
-export function useRuntimeModels() {
+export function useRuntimeModels(refreshToken = 0) {
   const [models, setModels] = useState(cached);
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export function useRuntimeModels() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshToken]);
 
   return models;
 }

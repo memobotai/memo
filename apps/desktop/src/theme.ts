@@ -56,7 +56,7 @@ export function resolveTheme(
   if (preference === "gruvbox") return prefersDark ? "gruvbox-dark" : "gruvbox-light";
   if (preference === "solarized") return prefersDark ? "solarized-dark" : "solarized-light";
   if (preference !== "system") return preference;
-  return prefersDark ? "dark" : "light";
+  return prefersDark ? "mocha" : "latte";
 }
 
 export function getThemePreference(): ThemePreference {

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { MascotAvatar } from "@/agents/mascot-body";
 import type { MascotBodyId } from "@/agents/mascot-bodies";
+import { useAvatarExtras } from "@/agents/avatar-extras";
 
 export type AgentActivity = "idle" | "loading" | "done" | "error";
 
@@ -45,6 +46,24 @@ export function AgentAvatar({
   className?: string;
 }>) {
   const activity = useActivityStore((state) => state.activities[agentId] ?? "idle");
+  const extras = useAvatarExtras((state) => state.extras[agentId]);
+  if (extras?.avatarUrl) {
+    return (
+      <span
+        className={`relative inline-flex shrink-0 overflow-hidden rounded-full ${activity === "loading" ? "animate-pulse" : ""} ${className}`}
+        role="status"
+        aria-label={`Agent ${activity}`}
+        title={activity}
+      >
+        <img
+          src={extras.avatarUrl}
+          alt=""
+          className="size-full object-cover"
+          draggable={false}
+        />
+      </span>
+    );
+  }
   return (
     <span
       className={`relative inline-flex shrink-0 ${activity === "loading" ? "animate-pulse" : ""} ${className}`}
@@ -52,7 +71,12 @@ export function AgentAvatar({
       aria-label={`Agent ${activity}`}
       title={activity}
     >
-      <MascotAvatar body={body} color={color} className="size-full" />
+      <MascotAvatar
+        body={body}
+        color={color}
+        className="size-full"
+        expression={extras?.expression ?? activity}
+      />
     </span>
   );
 }

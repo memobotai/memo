@@ -90,21 +90,53 @@ class CLIBackend:
             "auth_message": "",
             "models": self.available_models(resolved),
         }
-        if self.id == "codex" and resolved:
+        # Backends with a direct SDK/provider path stay usable without the CLI
+        # binary: codex rides the ChatGPT OAuth file, claude the Anthropic API
+        # key, and ollama/lmstudio their local HTTP servers.
+        sdk_ready = False
+        if self.id == "codex":
             auth = CodexAuth().status()
             result.update(auth_status=auth["status"], auth_message=auth["message"])
+            sdk_ready = auth["status"] == "ready"
+        elif self.id == "claude":
+            if os.environ.get("ANTHROPIC_API_KEY"):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Anthropic API key is configured.",
+                )
+                sdk_ready = True
+            elif resolved is not None and _claude_signed_in(resolved):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Claude Code sign-in is active.",
+                )
+            else:
+                result.update(
+                    auth_status="missing",
+                    auth_message=(
+                        "Sign in with Claude Code or set ANTHROPIC_API_KEY."
+                    ),
+                )
+        elif self.id == "ollama":
+            sdk_ready = _local_server_up("http://127.0.0.1:11434/api/tags")
+        elif self.id == "lmstudio":
+            sdk_ready = _local_server_up("http://127.0.0.1:1234/v1/models")
+        result["sdk_ready"] = sdk_ready
+        result["usable"] = resolved is not None or sdk_ready
         return result
 
     def available_models(self, resolved: str | None = None) -> list[str]:
         """Return models the CLI itself reports, when it exposes a listing."""
 
         executable = resolved if resolved is not None else self.resolved_executable
+        if self.id == "lmstudio":
+            # LM Studio's list comes from its HTTP server, not the `lms` binary.
+            return _lmstudio_models()
+        if self.id == "ollama":
+            models = _ollama_models(executable) if executable else []
+            return models or _ollama_server_models()
         if not executable:
             return []
-        if self.id == "ollama":
-            return _ollama_models(executable)
-        if self.id == "lmstudio":
-            return _lmstudio_models()
         if self.id == "opencode":
             return _opencode_models(executable)
         if self.id == "hermes":
@@ -124,6 +156,56 @@ def _run_cli(executable: str, *args: str, timeout: int = 5) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return completed.stdout if completed.returncode == 0 else ""
+
+
+def _claude_signed_in(executable: str) -> bool:
+    """`claude auth status` exits 0 when the CLI has usable credentials."""
+    try:
+        completed = subprocess.run(
+            [executable, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0
+
+
+def _local_server_up(url: str, timeout: float = 0.6) -> bool:
+    """Cheap reachability probe for local model servers."""
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return response.status < 500
+    except (OSError, ValueError):
+        return False
+
+
+def _ollama_server_models() -> list[str]:
+    """`GET /api/tags` lists pulled models without needing the `ollama` CLI."""
+    import json
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(
+            "http://127.0.0.1:11434/api/tags", timeout=1.5
+        ) as response:
+            payload = json.loads(response.read(1024 * 1024))
+    except (OSError, ValueError):
+        return []
+    models = payload.get("models") if isinstance(payload, dict) else None
+    if not isinstance(models, list):
+        return []
+    return list(
+        dict.fromkeys(
+            item["name"]
+            for item in models
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        )
+    )
 
 
 def _ollama_models(executable: str) -> list[str]:

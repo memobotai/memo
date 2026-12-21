@@ -63,8 +63,16 @@ ipcMain.on("window:titlebar-mode-sync", (event) => {
 ipcMain.handle("window:set-titlebar-mode", (_event, mode: "custom" | "native") => {
   if (mode !== "custom" && mode !== "native") throw new Error("Invalid titlebar mode");
   saveTitlebarMode(mode);
-  app.relaunch();
-  app.quit();
+  // The frame option is fixed at window creation, so swap windows in-process
+  // instead of relaunching — a relaunch would kill the dev server under
+  // `pnpm dev` and leave an orphaned window pointed at a dead URL.
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.isMinimized()) {
+      saveWindowBounds({ ...win.getNormalBounds(), maximized: win.isMaximized() });
+    }
+    win.destroy();
+  }
+  createWindow();
 });
 
 // Register env:get handler before window creation

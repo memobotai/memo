@@ -10,9 +10,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ContextMenu } from "@/components/ui/context-menu";
 import { isActiveComposioStatus } from "@/agents/composio-status";
-import { agentColorHex } from "@/agents/agent-color";
-import { MASCOT_BODIES } from "@/agents/mascot-bodies";
-import { MascotAvatar } from "@/agents/mascot-body";
+import { AvatarEditor } from "@/agents/avatar-editor";
+import { useAvatarExtras } from "@/agents/avatar-extras";
 
 export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {
   const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, duplicateAgent, deleteAgent } =
@@ -20,6 +19,7 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
   const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
   const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
   const settings = useBotSettings(editingAgent);
+  const extras = useAvatarExtras((state) => state.extras[editingAgent.id]);
   const [connectedApps, setConnectedApps] = useState<string[]>([]);
   const [connectionError, setConnectionError] = useState("");
   const profiles = [activeAgent, ...agents].filter(
@@ -182,47 +182,20 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
 
       <div className="grid gap-1.5 text-xs font-medium">
         <span className="text-muted-foreground">Bot avatar</span>
-        <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
-          {Object.values(MASCOT_BODIES).map((body) => (
-            <button
-              key={body.id}
-              type="button"
-              onClick={() => updateAgentBody(editingAgent.id, body.id)}
-              className={`flex flex-col items-center gap-1 rounded-lg border p-2 text-xs transition-colors ${
-                editingAgent.body === body.id
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "border-border hover:bg-muted text-muted-foreground"
-              }`}
-              title={body.name}
-            >
-              <MascotAvatar body={body.id} color={editingAgent.color} />
-              <span className="text-[10px]">{body.name}</span>
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-3 pt-1 font-normal">
-          <input
-            type="color"
-            aria-label="Shape color"
-            value={agentColorHex(editingAgent.color)}
-            onChange={(event) =>
-              void updateAgentColor(editingAgent.id, event.target.value)
-            }
-            className="h-8 w-12 cursor-pointer rounded-md border border-input bg-background p-1"
-          />
-          <span className="text-[11px] text-muted-foreground">
-            Shape color
-          </span>
-          <button
-            type="button"
-            onClick={() =>
-              void updateAgentColor(editingAgent.id, "var(--primary)")
-            }
-            className="ml-auto text-[10px] text-muted-foreground underline-offset-2 hover:underline"
-          >
-            Use theme
-          </button>
-        </div>
+        <AvatarEditor
+          body={editingAgent.body}
+          color={editingAgent.color}
+          avatarUrl={extras?.avatarUrl ?? null}
+          expression={extras?.expression ?? null}
+          onBody={(body) => updateAgentBody(editingAgent.id, body)}
+          onColor={(color) => void updateAgentColor(editingAgent.id, color)}
+          onAvatarUrl={(avatarUrl) =>
+            useAvatarExtras.getState().setAvatarUrl(editingAgent.id, avatarUrl)
+          }
+          onExpression={(expression) =>
+            useAvatarExtras.getState().setExpression(editingAgent.id, expression)
+          }
+        />
       </div>
 
       <fieldset className="grid gap-2 border border-border p-3">

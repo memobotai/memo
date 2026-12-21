@@ -126,8 +126,7 @@ const ThreadRoot: FC = () => {
       className="aui-root aui-thread-root @container flex h-full min-h-0 flex-col overflow-hidden bg-transparent"
       style={{
         ["--thread-max-width" as string]: "var(--memo-thread-max-width)",
-        ["--composer-bg" as string]:
-          "color-mix(in oklab, var(--color-muted) 30%, var(--color-background))",
+        ["--composer-bg" as string]: "var(--color-muted)",
         ["--composer-radius" as string]: "var(--memo-composer-radius)",
         ["--composer-padding" as string]: "var(--memo-composer-padding)",
       }}
@@ -139,7 +138,7 @@ const ThreadRoot: FC = () => {
       >
         <div
           className={cn(
-            "memo-thread-content mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-16 md:px-8",
+            "memo-thread-content mx-auto flex w-full max-w-(--thread-max-width) flex-1 flex-col px-4 pt-16",
           )}
         >
           <AuiIf condition={isNewChatView}>
@@ -309,7 +308,7 @@ const Composer: FC = () => {
         render={
           <div
             data-slot="aui_composer-shell"
-            className="border-border/70 data-[dragging=true]:border-ring focus-within:border-primary/60 flex w-full flex-col gap-1 rounded-(--composer-radius) border bg-card p-(--composer-padding) transition-[border-color,box-shadow] focus-within:ring-2 focus-within:ring-primary/15 data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/40"
+            className="border-border/60 data-[dragging=true]:border-ring focus-within:border-primary/60 flex w-full flex-col gap-1 rounded-(--composer-radius) border bg-muted p-(--composer-padding) transition-[border-color,box-shadow] focus-within:ring-2 focus-within:ring-primary/15 data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/40"
           />
         }
       >
@@ -531,7 +530,7 @@ const AssistantMessage: FC = () => {
     >
       <div
         data-slot="aui_assistant-message-content"
-        className="w-full max-w-full px-4 py-1 text-foreground leading-relaxed wrap-break-word"
+        className="aui-assistant-bubble w-fit max-w-[min(35rem,80%,calc(100%-82px))] rounded-[18px] bg-muted px-3.5 py-2.5 text-sm text-foreground leading-relaxed wrap-break-word"
       >
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType<
@@ -695,7 +694,7 @@ const UserMessage: FC = () => {
       <UserMessageAttachments />
 
       <div className="aui-user-message-content-wrapper relative col-start-2 w-fit max-w-full justify-self-end">
-        <div className="aui-user-message-content peer rounded-lg border border-border/60 bg-muted px-4 py-2.5 text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
+        <div className="aui-user-message-content peer rounded-[18px] bg-(--user-bubble) px-3.5 py-2.5 text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
           <MessagePrimitive.Parts />
         </div>
         <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
