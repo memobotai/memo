@@ -16,7 +16,7 @@ import { RuntimeModelPicker } from "@/agents/model-sidebar";
 import type { CLIBackendId } from "@/agents/cli-options";
 
 export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialAgentId?: string; hideProfileList?: boolean }) {
-  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, updateAgentModel, updateAgentRuntime, duplicateAgent, deleteAgent } =
+  const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, updateAgentModel, updateAgentRuntime, updateAgentChiefOfStaff, duplicateAgent, deleteAgent } =
     useAgents();
   const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
   const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
@@ -152,6 +152,7 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
                   <span className="text-primary">
                     /{bot.command}
                     {bot.exposeApi ? " · api" : ""}
+                    {agent.isChiefOfStaff ? " · chief" : ""}
                   </span>
                 </button>
               </ContextMenu>
@@ -224,6 +225,39 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
           }
         />
       </div>
+
+      <fieldset className="grid gap-2 border border-border p-3">
+        <legend className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground">
+          Team leadership
+        </legend>
+        <label className="flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={editingAgent.isChiefOfStaff === true}
+            disabled={editingAgent.id === "memo"}
+            onChange={(event) =>
+              void updateAgentChiefOfStaff(
+                editingAgent.id,
+                event.target.checked,
+              ).catch((reason: unknown) =>
+                window.alert(
+                  reason instanceof Error
+                    ? reason.message
+                    : "Could not update the Chief of Staff.",
+                ),
+              )
+            }
+          />
+          <span className="grid gap-0.5">
+            <span className="text-xs text-foreground">Chief of Staff</span>
+            <span className="text-[11px] font-normal text-muted-foreground">
+              This bot coordinates the team and can delegate tasks to other bots.
+              Only one bot can lead the team; delegation works with Codex,
+              Claude, and OpenCode.
+            </span>
+          </span>
+        </label>
+      </fieldset>
 
       <fieldset className="grid gap-2 border border-border p-3">
         <legend className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground">

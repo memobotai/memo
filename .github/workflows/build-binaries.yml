@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release tag to build and publish
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -26,6 +31,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
@@ -63,11 +70,19 @@ jobs:
         run: pnpm --filter @memo/sandbox typecheck
       - name: Create binaries archive
         shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Release tag contains unsupported characters."
+            exit 1
+          fi
           mkdir -p dist
           # Electron desktop bundles (electron-forge makers)
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             cp apps/desktop/out/make/squirrel.windows/x64/*.exe dist/ 2>/dev/null || true
+            cp apps/installer/src-tauri/target/release/bundle/msi/*.msi dist/ 2>/dev/null || true
             cp apps/installer/src-tauri/target/release/bundle/nsis/*setup*.exe dist/ 2>/dev/null || true
           elif [ "${{ matrix.os }}" = "macos-latest" ]; then
             cp apps/desktop/out/make/dmg/*.dmg dist/ 2>/dev/null || true
@@ -80,9 +95,30 @@ jobs:
             cp apps/installer/src-tauri/target/release/bundle/appimage/*.AppImage dist/ 2>/dev/null || true
           fi
           cd dist
-          tar -czf memo-${{ matrix.platform }}-${{ github.ref_name }}.tar.gz *
+          tar -czf "memo-${PLATFORM}-${RELEASE_TAG}.tar.gz" *
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
-          name: memo-${{ matrix.platform }}-${{ github.ref_name }}
-          path: dist/memo-${{ matrix.platform }}-${{ github.ref_name }}.tar.gz
+          name: memo-${{ matrix.platform }}-${{ inputs.release_tag || github.ref_name }}
+          path: dist/memo-${{ matrix.platform }}-${{ inputs.release_tag || github.ref_name }}.tar.gz
+
+  publish-release:
+    name: Attach binaries to release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: memo-*
+          path: dist
+          merge-multiple: true
+      - name: Publish binaries
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          files: dist/*.tar.gz
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

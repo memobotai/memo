@@ -38,6 +38,7 @@ export type AgentProfile = Readonly<{
   body: MascotBodyId;
   bot?: BotSettings;
   builtIn?: boolean;
+  isChiefOfStaff?: boolean;
 }>;
 
 type NewAgent = Readonly<Omit<AgentProfile, "id" | "builtIn">>;
@@ -67,6 +68,7 @@ type AgentContextValue = Readonly<{
   updateAgentColor: (id: string, color: string) => Promise<void>;
   updateAgentBody: (id: string, body: MascotBodyId) => void;
   updateAgentBot: (id: string, changes: Partial<BotSettings>) => Promise<void>;
+  updateAgentChiefOfStaff: (id: string, isChiefOfStaff: boolean) => Promise<void>;
 }>;
 
 const DEFAULT_AGENT: AgentProfile = {
@@ -118,7 +120,8 @@ const isAgentProfile = (value: unknown): value is AgentProfile => {
       record.computerTarget as "host" | "local_vm" | "vps",
     ) &&
     typeof record.color === "string" &&
-    typeof record.body === "string"
+    typeof record.body === "string" &&
+    typeof record.isChiefOfStaff === "boolean"
   );
 };
 
@@ -154,6 +157,7 @@ const migrateAgent = (value: unknown): AgentProfile | null => {
           ? record.computerTarget
           : "host",
     body: typeof record.body === "string" ? record.body : DEFAULT_MASCOT_BODY,
+    isChiefOfStaff: record.isChiefOfStaff === true,
     bot: normalizeBotSettings(
       record.bot,
       typeof record.name === "string" ? record.name : "memo",
@@ -373,6 +377,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       void sourceBuiltIn;
       await createAgent({
         ...profile,
+        isChiefOfStaff: false,
         name,
         bot: { ...getBotSettings(source), command },
       });
@@ -521,6 +526,30 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     [agents, builtInAgent, persist],
   );
 
+  const updateAgentChiefOfStaff = useCallback(
+    async (id: string, isChiefOfStaff: boolean) => {
+      if (id === DEFAULT_AGENT.id) {
+        throw new Error("Choose a bot profile to lead the other bots.");
+      }
+      const updated = migrateAgent(
+        await window.desktopApi.agents.update(id, { isChiefOfStaff }),
+      );
+      if (!updated) throw new Error("The gateway returned an invalid agent.");
+      persist(
+        agents.map((agent) => ({
+          ...agent,
+          isChiefOfStaff:
+            agent.id === id
+              ? updated.isChiefOfStaff
+              : isChiefOfStaff
+                ? false
+                : agent.isChiefOfStaff,
+        })),
+      );
+    },
+    [agents, persist],
+  );
+
   const value = useMemo(
     () => ({
       agents,
@@ -540,6 +569,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentColor,
       updateAgentBody,
       updateAgentBot,
+      updateAgentChiefOfStaff,
     }),
     [
       agents,
@@ -559,6 +589,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentColor,
       updateAgentBody,
       updateAgentBot,
+      updateAgentChiefOfStaff,
     ],
   );
 

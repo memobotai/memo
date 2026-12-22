@@ -2,21 +2,31 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const workflow = readFileSync(".github/workflows/release.yml", "utf8");
+const workflow = readFileSync(".github/workflows/build-binaries.yml", "utf8");
 const windows = readFileSync("scripts/install.ps1", "utf8");
 const posix = readFileSync("scripts/install.sh", "utf8");
 const desktop = readFileSync("scripts/launch-desktop.mjs", "utf8");
 const uninstaller = readFileSync("scripts/uninstall.ps1", "utf8");
 const pyproject = readFileSync("pyproject.toml", "utf8");
 
-test("repository keeps source bootstrap installers without release publishing", () => {
-  assert.match(workflow, /scripts\/install\.ps1/);
-  assert.match(workflow, /scripts\/install\.sh/);
-  assert.doesNotMatch(
-    workflow,
-    /action-gh-release|upload-artifact|download-artifact/,
-  );
-  assert.doesNotMatch(workflow, /cargo|tauri/i);
+test("binary workflow publishes platform archives to the selected release tag", () => {
+  assert.match(workflow, /workflow_dispatch:[\s\S]*release_tag:[\s\S]*required: true/);
+  assert.match(workflow, /actions\/upload-artifact@v4/);
+  assert.match(workflow, /actions\/download-artifact@v4/);
+  assert.match(workflow, /softprops\/action-gh-release@v2/);
+  assert.match(workflow, /tag_name: \$\{\{ inputs\.release_tag \|\| github\.ref_name \}\}/);
+  assert.match(workflow, /files: dist\/\*\.tar\.gz/);
+  assert.match(workflow, /fail_on_unmatched_files: true/);
+  assert.match(workflow, /contents: write/);
+  assert.match(workflow, /bundle\/msi\/\*\.msi/);
+  assert.match(workflow, /Release tag contains unsupported characters/);
+});
+
+test("repository keeps source bootstrap installers", () => {
+  const installerWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+  assert.match(installerWorkflow, /scripts\/install\.ps1/);
+  assert.match(installerWorkflow, /scripts\/install\.sh/);
+  assert.doesNotMatch(installerWorkflow, /cargo|tauri/i);
 });
 
 test("installers clone Memo into the managed app directory", () => {

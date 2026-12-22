@@ -110,6 +110,7 @@ def create_app(
         if os.environ.get("MEMO_AGENT_STORE")
         else Path.home() / ".memo" / "agents.json"
     )
+    agents.ensure_default_agents()
     composio = composio_tools or ComposioTools()
     computer_tools: dict[str, ComputerSandboxTool] = {}
 
@@ -549,6 +550,97 @@ def create_app(
             raise HTTPException(status_code=404, detail="Agent not found") from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/v1/agents/{chief_id}/delegate")
+    async def delegate_agent_task(chief_id: str, request: Request) -> dict[str, Any]:
+        chief = next(
+            (agent for agent in agents.list() if agent["id"] == chief_id), None
+        )
+        if chief is None:
+            raise HTTPException(status_code=404, detail="Chief of Staff not found.")
+        if not chief.get("isChiefOfStaff"):
+            raise HTTPException(
+                status_code=403, detail="This bot is not the Chief of Staff."
+            )
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=400, detail="JSON body must be an object.")
+        target_id = body.get("target_agent_id")
+        task = body.get("task")
+        if not isinstance(target_id, str) or not target_id.strip():
+            raise HTTPException(status_code=422, detail="target_agent_id is required.")
+        target_id = target_id.strip()
+        if not isinstance(task, str) or not task.strip() or len(task) > 20_000:
+            raise HTTPException(
+                status_code=422,
+                detail="task must contain 1 to 20000 characters.",
+            )
+        target = next(
+            (agent for agent in agents.list() if agent["id"] == target_id), None
+        )
+        if target is None:
+            raise HTTPException(status_code=404, detail="Worker bot not found.")
+        if target["id"] == chief_id or target.get("isChiefOfStaff"):
+            raise HTTPException(
+                status_code=422, detail="Choose a different worker bot."
+            )
+
+        model = str(target.get("model") or settings.upstream_model)
+        worker_payload = {
+            "model": settings.model_alias,
+            "input": [
+                {
+                    "role": "system",
+                    "content": (
+                        f"You are {target['name']}, a worker bot assigned by "
+                        f"{chief['name']}. Complete the delegated task and return "
+                        "a concise, factual result. Do not claim actions you did "
+                        "not complete. You do not have access to external Memo "
+                        "tools during this delegated run."
+                        f"\n\n{target['instructions']}\n\n"
+                        f"{agent_bot(target).get('instructions', '')}"
+                    ),
+                },
+                {"role": "user", "content": task.strip()},
+            ],
+            "memo_agent": {
+                "id": target["id"],
+                "name": target["name"],
+                "cli": target["cli"],
+                "model": model,
+                "allowedTools": [],
+                "composioEnabled": False,
+                "permissionMode": "always_ask",
+                "allowedComposioTools": [],
+                "allowedMcpServers": [],
+                "isChiefOfStaff": False,
+            },
+        }
+        try:
+            stream = await start_response(
+                worker_payload,
+                allow_browser=False,
+                allow_computer=False,
+                interactive_permissions=False,
+            )
+            result = await stream.completed_response()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502, detail=f"Delegated run failed: {exc}"
+            ) from exc
+        output = str(result.get("output_text") or "").strip()
+        if not output:
+            raise HTTPException(
+                status_code=502, detail="The delegated bot returned no text."
+            )
+        return {
+            "agent_id": target["id"],
+            "agent_name": target["name"],
+            "output": output,
+        }
 
     @app.get("/v1/composio/status")
     async def composio_status() -> dict[str, bool]:
@@ -1050,6 +1142,7 @@ def create_app(
             "cli": str(bot.get("cli") or "codex"),
             "model": model or settings.upstream_model,
             "name": str(bot.get("name") or "").strip(),
+            "isChiefOfStaff": bot.get("isChiefOfStaff") is True,
             "allowedTools": config.get("allowedTools")
             or ["browser", "computer", "integrations"],
             "permissionMode": config.get("permissionMode") or "always_ask",

@@ -122,6 +122,14 @@ def bot_prompt(agent: dict[str, Any]) -> str:
             "Memo bot mode is enabled.",
             f"Your bot name is {name}.",
             f"Your command name is /{command}.",
+            (
+                "You are the Chief of Staff and lead the other bots. Use "
+                "list_bots to see available workers and delegate_to_bot to "
+                "assign tasks, then review and report their results."
+                if agent.get("isChiefOfStaff") is True
+                and agent.get("cli") in {"codex", "claude", "opencode"}
+                else ""
+            ),
             "Allowed tool groups: "
             + ", ".join(bot.get("allowedTools") or sorted(BOT_TOOL_IDS)),
             f"Permission mode: {bot.get('permissionMode', 'always_ask')}.",

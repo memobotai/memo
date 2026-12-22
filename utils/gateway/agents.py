@@ -37,6 +37,26 @@ DEFAULT_AGENT: dict[str, Any] = {
     "bot": default_bot_config("Memo"),
 }
 
+CHIEF_OF_STAFF_AGENT: dict[str, Any] = {
+    "id": "chief-of-staff",
+    "name": "Chief of Staff",
+    "role": "Chief of Staff",
+    "description": "Coordinates priorities, organizes plans, and keeps projects moving.",
+    "instructions": (
+        "Act as the user's Chief of Staff. Help prioritize goals, turn decisions "
+        "into actionable plans, coordinate work using only available tools, and "
+        "keep owners, deadlines, and blockers clear. Ask for missing details when "
+        "they materially affect priorities. Never claim that work was completed "
+        "or someone was contacted unless available tools confirm it."
+    ),
+    "style": "balanced",
+    "soul": "Organized, discreet, proactive, and clear about uncertainty.",
+    "cli": "codex",
+    "model": "gpt-5.6-luna",
+    "color": "var(--primary)",
+    "isChiefOfStaff": True,
+}
+
 
 class AgentStore:
     def __init__(self, path: Path | None = None) -> None:
@@ -69,6 +89,59 @@ class AgentStore:
         temporary = self._path.with_suffix(f"{self._path.suffix}.tmp")
         temporary.write_text(json.dumps(self._agents, indent=2), encoding="utf-8")
         temporary.replace(self._path)
+
+    def ensure_default_agents(self) -> None:
+        """Seed gateway-provided profiles once without resurrecting deleted ones."""
+        with self._lock:
+            marker = (
+                self._path.with_suffix(f"{self._path.suffix}.defaults-v1")
+                if self._path is not None
+                else None
+            )
+            if marker is None or not marker.exists():
+                already_present = any(
+                    agent["id"] == CHIEF_OF_STAFF_AGENT["id"]
+                    or agent["name"].casefold()
+                    == CHIEF_OF_STAFF_AGENT["name"].casefold()
+                    for agent in self._agents
+                )
+                if not already_present:
+                    self._agents.append(
+                        self.validate(CHIEF_OF_STAFF_AGENT, require_id=True)
+                    )
+                    self._save()
+
+            leadership_marker = (
+                self._path.with_suffix(f"{self._path.suffix}.leadership-v1")
+                if self._path is not None
+                else None
+            )
+            if leadership_marker is None or not leadership_marker.exists():
+                if not any(agent["isChiefOfStaff"] for agent in self._agents):
+                    seeded_chief = next(
+                        (
+                            agent
+                            for agent in self._agents
+                            if agent["id"] == CHIEF_OF_STAFF_AGENT["id"]
+                        ),
+                        None,
+                    )
+                    if seeded_chief is not None:
+                        seeded_chief["isChiefOfStaff"] = True
+                        self._save()
+                if leadership_marker is not None:
+                    leadership_marker.parent.mkdir(parents=True, exist_ok=True)
+                    temporary = leadership_marker.with_suffix(
+                        f"{leadership_marker.suffix}.tmp"
+                    )
+                    temporary.write_text("1", encoding="utf-8")
+                    temporary.replace(leadership_marker)
+
+            if marker is not None and not marker.exists():
+                marker.parent.mkdir(parents=True, exist_ok=True)
+                temporary = marker.with_suffix(f"{marker.suffix}.tmp")
+                temporary.write_text("1", encoding="utf-8")
+                temporary.replace(marker)
 
     def _migrate_legacy_bots(self) -> None:
         """Fold ~/.memo/bots.json into agent records (one-time migration)."""
@@ -178,6 +251,10 @@ class AgentStore:
         if not isinstance(built_in, bool):
             raise ValueError("Agent builtIn must be a boolean")
         result["builtIn"] = built_in
+        is_chief_of_staff = value.get("isChiefOfStaff", False)
+        if not isinstance(is_chief_of_staff, bool):
+            raise ValueError("Agent isChiefOfStaff must be a boolean")
+        result["isChiefOfStaff"] = is_chief_of_staff
         result["bot"] = normalize_bot_config(value.get("bot"), result["name"])
         agent_id = value.get("id")
         if agent_id is not None and (
@@ -207,6 +284,11 @@ class AgentStore:
                 if existing == agent:
                     return dict(existing)
                 raise ValueError("An agent with this id already exists")
+            if agent["isChiefOfStaff"]:
+                self._agents = [
+                    {**item, "isChiefOfStaff": False}
+                    for item in self._agents
+                ]
             self._agents.append(agent)
             self._save()
         return dict(agent)
@@ -239,6 +321,13 @@ class AgentStore:
             updated = self.validate(
                 {**existing, **value, "id": agent_id}, require_id=True
             )
+            if updated["isChiefOfStaff"]:
+                self._agents = [
+                    {**item, "isChiefOfStaff": False}
+                    if item["id"] != agent_id
+                    else item
+                    for item in self._agents
+                ]
             if seeded:
                 self._agents.append(updated)
             else:

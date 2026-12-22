@@ -130,7 +130,7 @@ def _prompt_text(payload: dict[str, Any]) -> str:
 def _memo_tool_groups(agent: dict[str, Any] | None) -> list[str]:
     agent = agent if isinstance(agent, dict) else {}
     allowed = agent.get("allowedTools")
-    if isinstance(allowed, list) and allowed:
+    if isinstance(allowed, list):
         return [str(item) for item in allowed]
     return ["browser", "computer", "integrations"]
 
@@ -157,6 +157,10 @@ def _memo_env(agent: dict[str, Any] | None) -> dict[str, str]:
             env["MEMO_MCP_COMPOSIO_ALLOWED"] = ",".join(
                 str(item).strip() for item in allowed_tools if str(item).strip()
             )
+    if agent.get("isChiefOfStaff") is True:
+        agent_id = agent.get("id")
+        if isinstance(agent_id, str) and agent_id.strip():
+            env["MEMO_MCP_CHIEF_AGENT_ID"] = agent_id.strip()
     return env
 
 
@@ -384,8 +388,9 @@ MEMO_TOOLS_NOTE = (
     "Memo tools are available through the connected 'memo' MCP server "
     "(browse_web for web browsing, computer/desktop tools for screen and "
     "input control, composio_execute/composio_search_tools for connected "
-    "apps). Prefer these Memo tools over the CLI's built-in tools whenever "
-    "both can do the job.\n\n"
+    "apps; list_bots and delegate_to_bot for the Chief of Staff). Prefer "
+    "these Memo tools over the CLI's built-in tools whenever both can do "
+    "the job.\n\n"
 )
 
 
@@ -419,7 +424,10 @@ class CLISDK:
         prompt = _prompt_text(payload)
         if not prompt.strip():
             raise RuntimeError("Empty prompt for CLI backend.")
-        if self.backend_id in _MCP_BACKENDS:
+        if self.backend_id in _MCP_BACKENDS and (
+            _memo_tool_groups(self.agent)
+            or bool(self.agent and self.agent.get("isChiefOfStaff") is True)
+        ):
             prompt = MEMO_TOOLS_NOTE + prompt
 
         last_message_path: str | None = None

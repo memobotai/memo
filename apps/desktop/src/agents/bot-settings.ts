@@ -119,6 +119,10 @@ export function botSystemPrompt(agent: AgentProfile) {
     "Memo bot mode is enabled for this agent.",
     `Its bot name is ${agent.name}.`,
     `Its command name is /${settings.command}.`,
+    agent.isChiefOfStaff &&
+    ["codex", "claude", "opencode"].includes(agent.cli)
+      ? "This bot is the user's Chief of Staff and leads the other bots. Use list_bots to see available workers and delegate_to_bot to assign work. Review each result, coordinate follow-up, and report which bots completed what."
+      : "",
     `Allowed tool groups: ${settings.allowedTools.length ? settings.allowedTools.join(", ") : "none"}.`,
     `Permission mode: ${settings.permissionMode}.`,
     `Allowed Composio tools: ${settings.allowedComposioTools.join(", ") || "none"}.`,

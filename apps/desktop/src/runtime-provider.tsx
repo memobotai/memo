@@ -197,6 +197,7 @@ const createModelAdapter = (
       agent: {
         id: agent.id,
         name: agent.name,
+        isChiefOfStaff: agent.isChiefOfStaff === true,
         cli: agent.cli,
         model: agent.model,
         composioEnabled:

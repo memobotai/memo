@@ -2,10 +2,14 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from utils.gateway.cli_runner import _workspace_slug, agent_workspace
+from utils.gateway.cli_runner import _memo_tool_groups, _workspace_slug, agent_workspace
 
 
 class AgentWorkspaceTests(TestCase):
+    def test_explicitly_empty_tool_access_stays_empty(self) -> None:
+        self.assertEqual(_memo_tool_groups({"allowedTools": []}), [])
+        self.assertEqual(_memo_tool_groups({"allowedTools": ["browser"]}), ["browser"])
+
     def test_slug_normalizes_agent_names(self) -> None:
         self.assertEqual(_workspace_slug("Memo Bot!"), "memo-bot")
         self.assertEqual(_workspace_slug("  Research__Lead  "), "research-lead")

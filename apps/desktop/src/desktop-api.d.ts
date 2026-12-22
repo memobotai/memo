@@ -228,6 +228,7 @@ declare global {
     composioUserId: string;
     composioToolkits: readonly string[];
     computerTarget: "host" | "local_vm" | "vps";
+    isChiefOfStaff?: boolean;
     bot?: Record<string, unknown>;
   };
 

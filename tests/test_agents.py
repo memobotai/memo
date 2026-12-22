@@ -17,6 +17,54 @@ AUTH_HEADERS = {"Authorization": "Bearer test-token"}
 
 
 class AgentStoreTests(TestCase):
+    def test_gateway_seeds_chief_of_staff_once_and_respects_deletion(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "agents.json"
+            store = AgentStore(path)
+            store.ensure_default_agents()
+
+            profiles = store.list()
+            self.assertEqual(len(profiles), 1)
+            self.assertEqual(profiles[0]["id"], "chief-of-staff")
+            self.assertEqual(profiles[0]["role"], "Chief of Staff")
+            self.assertTrue(profiles[0]["isChiefOfStaff"])
+            self.assertIn("prioritize goals", profiles[0]["instructions"])
+
+            self.assertTrue(store.delete("chief-of-staff"))
+            reloaded = AgentStore(path)
+            reloaded.ensure_default_agents()
+            self.assertEqual(reloaded.list(), [])
+
+    def test_only_one_agent_can_be_designated_chief_of_staff(self) -> None:
+        store = AgentStore()
+        first = store.create(
+            {
+                "name": "First",
+                "role": "Worker",
+                "instructions": "Work.",
+                "cli": "codex",
+                "model": "gpt-5.6-luna",
+                "color": "blue",
+            }
+        )
+        second = store.create(
+            {
+                "name": "Second",
+                "role": "Worker",
+                "instructions": "Work.",
+                "cli": "codex",
+                "model": "gpt-5.6-luna",
+                "color": "green",
+            }
+        )
+        store.update(first["id"], {"isChiefOfStaff": True})
+        store.update(second["id"], {"isChiefOfStaff": True})
+        leadership = {
+            agent["id"]: agent["isChiefOfStaff"] for agent in store.list()
+        }
+        self.assertFalse(leadership[first["id"]])
+        self.assertTrue(leadership[second["id"]])
+
     def test_agents_are_persisted_and_builtin_cannot_be_deleted(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "agents.json"
@@ -95,13 +143,23 @@ class AgentStoreTests(TestCase):
             )
             self.assertEqual(response.status_code, 201)
             agent_id = response.json()["id"]
-            self.assertEqual(len(client.get("/v1/agents").json()["data"]), 1)
+            profiles = client.get("/v1/agents").json()["data"]
+            self.assertEqual(len(profiles), 2)
+            self.assertIn("chief-of-staff", [profile["id"] for profile in profiles])
             updated = client.patch(
                 f"/v1/agents/{agent_id}",
                 json={"computerTarget": "virtual"},
             )
             self.assertEqual(updated.status_code, 200)
             self.assertEqual(updated.json()["computerTarget"], "local_vm")
+            denied = client.post(
+                f"/v1/agents/{agent_id}/delegate",
+                json={
+                    "target_agent_id": "chief-of-staff",
+                    "task": "Do work.",
+                },
+            )
+            self.assertEqual(denied.status_code, 403)
             self.assertEqual(client.delete(f"/v1/agents/{agent_id}").status_code, 204)
             self.assertEqual(client.delete("/v1/agents/memo").status_code, 409)
 

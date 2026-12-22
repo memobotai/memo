@@ -16,6 +16,9 @@ import json
 import os
 import sys
 import threading
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -49,6 +52,31 @@ _COMPOSIO_ALLOWED = [
     for item in os.environ.get("MEMO_MCP_COMPOSIO_ALLOWED", "*").split(",")
     if item.strip()
 ]
+_CHIEF_AGENT_ID = os.environ.get("MEMO_MCP_CHIEF_AGENT_ID", "").strip()
+
+
+def _gateway_request(path: str, payload: dict | None = None) -> dict:
+    from utils.gateway.auth import resolve_gateway_token
+
+    port = os.environ.get("GATEWAY_PORT", "4000")
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(payload).encode("utf-8") if payload is not None else None,
+        headers={
+            "Authorization": f"Bearer {resolve_gateway_token()}",
+            "Content-Type": "application/json",
+        },
+        method="POST" if payload is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", "replace")
+        raise RuntimeError(f"Gateway returned {exc.code}: {detail}") from exc
+    if not isinstance(result, dict):
+        raise RuntimeError("Gateway returned an invalid response.")
+    return result
 
 
 def _computer_tools() -> list[dict]:
@@ -122,10 +150,62 @@ def _tool_list() -> list[dict]:
                 },
             }
         )
+    if _CHIEF_AGENT_ID:
+        tools.extend(
+            [
+                {
+                    "name": "list_bots",
+                    "description": "List the worker bots available for delegation.",
+                    "inputSchema": {"type": "object", "properties": {}},
+                },
+                {
+                    "name": "delegate_to_bot",
+                    "description": (
+                        "Assign a task to one of the other bots and return its "
+                        "result. Use list_bots first to find a target_agent_id."
+                    ),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "target_agent_id": {"type": "string"},
+                            "task": {"type": "string"},
+                        },
+                        "required": ["target_agent_id", "task"],
+                    },
+                },
+            ]
+        )
     return tools
 
 
 async def _call_tool(name: str, arguments: dict) -> dict:
+    if name == "list_bots" and _CHIEF_AGENT_ID:
+        agents = _gateway_request("/v1/agents").get("data", [])
+        if not isinstance(agents, list):
+            raise RuntimeError("Gateway returned an invalid bot list.")
+        return {
+            "bots": [
+                {
+                    "id": agent["id"],
+                    "name": agent["name"],
+                    "role": agent["role"],
+                }
+                for agent in agents
+                if isinstance(agent, dict)
+                and isinstance(agent.get("id"), str)
+                and agent["id"] != _CHIEF_AGENT_ID
+            ]
+        }
+    if name == "delegate_to_bot" and _CHIEF_AGENT_ID:
+        target_id = arguments.get("target_agent_id")
+        task = arguments.get("task")
+        if not isinstance(target_id, str) or not isinstance(task, str):
+            raise ValueError("target_agent_id and task must be strings.")
+        return await asyncio.to_thread(
+            _gateway_request,
+            f"/v1/agents/{urllib.parse.quote(_CHIEF_AGENT_ID, safe='')}/delegate",
+            {"target_agent_id": target_id, "task": task},
+        )
     if name == _browser.name and "browser" in _ENABLED:
         return await _browser.execute(arguments)
     if "computer" in _ENABLED and name in _computer.names:

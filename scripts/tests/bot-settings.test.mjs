@@ -47,6 +47,20 @@ test("agents without stored bot settings get the default bot prompt", () => {
   assert.match(prompt, /persistent task bot/);
 });
 
+test("the designated Chief of Staff can coordinate bots", () => {
+  const prompt = botSystemPrompt({
+    name: "Chief",
+    cli: "codex",
+    isChiefOfStaff: true,
+  });
+  assert.match(prompt, /Chief of Staff and leads the other bots/);
+  assert.match(prompt, /list_bots/);
+  assert.match(prompt, /delegate_to_bot/);
+  assert.match(panel, /Team leadership/);
+  assert.match(panel, /updateAgentChiefOfStaff/);
+  assert.match(agentProvider, /isChiefOfStaff: false/);
+});
+
 test("bot settings expose controls and persist on the agent record", () => {
   assert.match(panel, /\/\{settings\.command\}/);
   assert.match(panel, /Bots/);
