@@ -6,6 +6,7 @@ apps/desktop/node_modules/
 apps/*/node_modules/
 apps/*/out/
 apps/*/.vite/
+copy/
 
 # Python-generated files
 __pycache__/

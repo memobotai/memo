@@ -1,5 +1,12 @@
 import { useState, useEffect, createContext, useContext, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
-import { AppWindowIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, SearchIcon, SettingsIcon, UsersIcon } from "lucide-react";
+import {
+  AppWindowIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
+  SearchIcon,
+  SettingsIcon,
+  UsersIcon,
+} from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -123,14 +130,14 @@ export function AppSidebar() {
             >
               <div className="flex items-center gap-2">
                 {!collapsed ? (
-                  <span className="text-lg leading-none font-bold tracking-tight text-foreground">
-                    Home
+                  <span className="text-sm leading-none font-semibold tracking-tight text-foreground">
+                    memo
                   </span>
                 ) : null}
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="ml-auto h-6 w-6"
+                  className="ml-auto h-6 w-6 px-0"
                   onClick={toggleCollapsed}
                   aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 >
@@ -138,9 +145,9 @@ export function AppSidebar() {
                 </Button>
               </div>
               {!collapsed && (
-                <label className="flex h-8 shrink-0 items-center gap-2 rounded-full border border-sidebar-border bg-background/35 px-3 text-muted-foreground focus-within:border-brand/45">
-                  <SearchIcon className="size-3.5 shrink-0" />
-                  <input type="search" aria-label="Search agents" placeholder="Find an agent" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
+                <label className="flex h-8 shrink-0 items-center gap-2 border border-sidebar-border bg-transparent px-2 text-muted-foreground focus-within:border-brand/45">
+                  <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <input type="search" aria-label="Search agents" placeholder="find an agent" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground" />
                 </label>
               )}
             </SidebarHeader>
@@ -162,7 +169,7 @@ export function AppSidebar() {
                       aria-label={agent.name}
                       aria-pressed={isActive}
                       title={agent.name}
-                      className={`flex size-10 shrink-0 items-center justify-center rounded-full transition-shadow hover:bg-muted ${isActive ? "ring-2 ring-primary" : ""}`}
+                      className={`flex size-10 shrink-0 items-center justify-center border border-transparent hover:border-border hover:bg-muted ${isActive ? "border-brand bg-muted" : ""}`}
                     >
                       <AgentAvatar
                         agentId={agent.id}
@@ -174,7 +181,7 @@ export function AppSidebar() {
                   );
                 })}
                 {groups.length > 0 ? (
-                  <div className="my-1 h-px w-6 shrink-0 bg-border/60" />
+                  <div className="my-1 h-px w-6 shrink-0 bg-border" />
                 ) : null}
                 {groups.map((group) => {
                   const isActive = activeGroup?.id === group.id;
@@ -186,9 +193,9 @@ export function AppSidebar() {
                       aria-label={group.name}
                       aria-pressed={isActive}
                       title={group.name}
-                      className={`flex size-10 shrink-0 items-center justify-center rounded-full transition-shadow hover:bg-muted ${isActive ? "ring-2 ring-primary text-foreground" : "text-muted-foreground"}`}
+                      className={`flex size-10 shrink-0 items-center justify-center border border-transparent hover:border-border hover:bg-muted ${isActive ? "border-brand bg-muted text-foreground" : "text-muted-foreground"}`}
                     >
-                      <UsersIcon className="size-5" />
+                      <UsersIcon className="size-5" aria-hidden="true" />
                     </button>
                   );
                 })}
@@ -206,7 +213,7 @@ export function AppSidebar() {
                     onClick={() => setSettingsDialog("apps")}
                     aria-label="App connections"
                     title="App connections"
-                    className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="flex size-10 items-center justify-center border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
                   >
                     <AppWindowIcon className="size-4" />
                   </button>
@@ -215,7 +222,7 @@ export function AppSidebar() {
                     onClick={() => setSettingsDialog("settings")}
                     aria-label="Settings"
                     title="Settings"
-                    className="flex size-10 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    className="flex size-10 items-center justify-center border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
                   >
                     <SettingsIcon className="size-4" />
                   </button>
@@ -224,17 +231,17 @@ export function AppSidebar() {
                 <>
                   <Button
                     variant="ghost"
-                    className="h-9 w-full justify-start gap-2.5 px-2.5"
+                    className="h-8 w-full justify-start gap-2 px-2 font-mono text-xs"
                     onClick={() => setSettingsDialog("apps")}
                   >
-                    <AppWindowIcon className="size-4" /> Connections
+                    <AppWindowIcon className="size-4" /> connections
                   </Button>
                   <Button
                     variant="ghost"
-                    className="h-9 w-full justify-start gap-2.5 px-2.5"
+                    className="h-8 w-full justify-start gap-2 px-2 font-mono text-xs"
                     onClick={() => setSettingsDialog("settings")}
                   >
-                    <SettingsIcon className="size-4" /> Settings
+                    <SettingsIcon className="size-4" /> settings
                   </Button>
                 </>
               )}
@@ -259,7 +266,7 @@ export function AppSidebar() {
               aria-orientation="vertical"
               aria-label="Resize sidebar"
               onPointerDown={onResizePointerDown}
-              className="no-drag group fixed top-0 bottom-0 z-[120] w-2 cursor-col-resize touch-none"
+              className="no-drag group fixed top-0 bottom-0 z-[120] w-1 cursor-col-resize touch-none"
               style={{ left: width } as CSSProperties}
             >
               <div className="absolute inset-y-0 left-0 w-px bg-primary/50 opacity-0 transition-opacity group-hover:opacity-100 group-active:opacity-100" />

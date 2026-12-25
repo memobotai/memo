@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 
 interface ContextMenuProps {
   children: React.ReactNode
+  className?: string
   items: Array<{
     label: string
     onClick: () => void
@@ -11,7 +12,7 @@ interface ContextMenuProps {
   }>
 }
 
-export function ContextMenu({ children, items }: ContextMenuProps) {
+export function ContextMenu({ children, className, items }: ContextMenuProps) {
   const [isOpen, setIsOpen] = React.useState(false)
   const [position, setPosition] = React.useState({ x: 0, y: 0 })
   const menuRef = React.useRef<HTMLDivElement>(null)
@@ -47,7 +48,7 @@ export function ContextMenu({ children, items }: ContextMenuProps) {
   }, [isOpen])
 
   return (
-    <div onContextMenu={handleContextMenu}>
+    <div className={className} onContextMenu={handleContextMenu}>
       {children}
       {isOpen &&
         createPortal(

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -101,6 +103,14 @@ class CLIBackend:
                 if found:
                     return found
             return None
+        if self.id == "qoder":
+            # Qoder CLI installs as `qodercli`; newer builds also ship as
+            # `qoder`.
+            for name in ("qodercli", "qoder"):
+                found = shutil.which(name, path=executable_search_path())
+                if found:
+                    return found
+            return None
         if self.id == "grok-build":
             # xAI's Grok CLI installs as `grok`; `grok-build` is the older
             # name. Cursor's editor also ships a `grok-build` binary (its
@@ -185,12 +195,14 @@ class CLIBackend:
                         auth_status="ready",
                         auth_message="OpenCode credentials are stored.",
                     )
-                elif signed_in is False:
+                else:
+                    # OpenCode works without an account through its built-in
+                    # models. A provider login is optional.
                     result.update(
-                        auth_status="missing",
+                        auth_status="ready",
                         auth_message=(
-                            "Connect a provider with `opencode auth login` "
-                            "or set OPENCODE_API_KEY."
+                            "OpenCode is ready with built-in models. "
+                            "Add a provider login only if you need one."
                         ),
                     )
         elif self.id == "hermes":
@@ -259,6 +271,245 @@ class CLIBackend:
                     auth_status="missing",
                     auth_message="Sign in with Devin to use this runtime.",
                 )
+        elif self.id == "copilot":
+            if (
+                os.environ.get("COPILOT_GITHUB_TOKEN")
+                or os.environ.get("GH_TOKEN")
+                or os.environ.get("GITHUB_TOKEN")
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="GitHub token is configured for Copilot.",
+                )
+            elif _copilot_signed_in():
+                result.update(
+                    auth_status="ready",
+                    auth_message="GitHub Copilot sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Run `copilot` and use /login to sign in.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install GitHub Copilot CLI, then sign in.",
+                )
+        elif self.id == "cline":
+            if os.environ.get("CLINE_API_KEY"):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Cline API key is configured.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Run `cline auth` to set up a model provider.",
+                )
+        elif self.id == "qwen":
+            if (
+                os.environ.get("OPENAI_API_KEY")
+                or os.environ.get("QWEN_API_KEY")
+                or os.environ.get("DASHSCOPE_API_KEY")
+                or _file_has_text(Path.home() / ".qwen" / "oauth_creds.json")
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Qwen Code credentials are configured.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Run `qwen` and use /auth to sign in.",
+                )
+        elif self.id == "kimi":
+            if _kimi_signed_in():
+                result.update(
+                    auth_status="ready",
+                    auth_message="Kimi Code sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `kimi login` to sign in.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Kimi Code and sign in.",
+                )
+        elif self.id == "droid":
+            if os.environ.get("FACTORY_API_KEY") or _any_auth_file(
+                Path.home() / ".factory",
+                ("auth.v2.json", "auth.v2.keychain", "auth.json"),
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Factory Droid sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `droid` to sign in, or set FACTORY_API_KEY.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Droid and sign in.",
+                )
+        elif self.id == "command-code":
+            if (
+                os.environ.get("COMMAND_CODE_API_KEY")
+                or _any_auth_file(
+                    Path.home() / ".commandcode",
+                    ("auth.json", "credentials.json"),
+                )
+                or _any_auth_file(
+                    Path.home() / ".command-code",
+                    ("auth.json", "credentials.json"),
+                )
+                or (
+                    resolved is not None
+                    and _cli_status_ready(resolved, ("status", "--json"))
+                )
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Command Code sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `command-code login` to sign in, or set COMMAND_CODE_API_KEY.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Command Code and sign in.",
+                )
+        elif self.id == "kiro":
+            if os.environ.get("KIRO_API_KEY"):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Kiro API key is configured.",
+                )
+            elif resolved is not None and _kiro_signed_in(resolved):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Kiro sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `kiro-cli login` to sign in, or set KIRO_API_KEY.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Kiro CLI and sign in.",
+                )
+        elif self.id == "qoder":
+            if (
+                os.environ.get("QODER_PERSONAL_ACCESS_TOKEN")
+                or _any_auth_file(Path.home() / ".qoder", (".auth/user",))
+                or _any_auth_file(Path.home() / ".qoder-cli", (".auth/user",))
+                or (
+                    resolved is not None
+                    and _cli_status_ready(resolved, ("status", "-o", "json"))
+                )
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Qoder sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `qodercli login` to sign in, or set QODER_PERSONAL_ACCESS_TOKEN.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Qoder and sign in.",
+                )
+        elif self.id == "omp":
+            if _omp_signed_in():
+                result.update(
+                    auth_status="ready",
+                    auth_message="OMP provider credentials are configured.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Run `omp login` or set a provider API key.",
+                )
+        elif self.id == "minimax-code":
+            if os.environ.get("MINIMAX_API_KEY") or _minimax_code_signed_in():
+                result.update(
+                    auth_status="ready",
+                    auth_message="MiniMax Code sign-in is active.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `mcode login` to sign in.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install MiniMax Code and sign in.",
+                )
+        elif self.id == "mistral-vibe":
+            if os.environ.get("MISTRAL_API_KEY") or _file_has_text(
+                Path.home() / ".vibe" / "whoami_cache.json"
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Mistral Vibe credentials are configured.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Run `vibe --setup` to sign in, or set MISTRAL_API_KEY.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Mistral Vibe and sign in.",
+                )
+        elif self.id == "gemini":
+            if (
+                os.environ.get("GEMINI_API_KEY")
+                or os.environ.get("GOOGLE_API_KEY")
+                or os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+                or _file_has_text(Path.home() / ".gemini" / "oauth_creds.json")
+            ):
+                result.update(
+                    auth_status="ready",
+                    auth_message="Gemini CLI credentials are configured.",
+                )
+            elif resolved is not None:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Sign in with Gemini CLI or set GEMINI_API_KEY.",
+                )
+            else:
+                result.update(
+                    auth_status="unknown",
+                    auth_message="Install Gemini CLI and sign in.",
+                )
+        elif self.id == "deepseek":
+            if os.environ.get("DEEPSEEK_API_KEY"):
+                result.update(
+                    auth_status="ready",
+                    auth_message="DeepSeek API key is configured.",
+                )
+            else:
+                result.update(
+                    auth_status="missing",
+                    auth_message="Set DEEPSEEK_API_KEY to use DeepSeek Harness.",
+                )
         elif self.id == "ollama":
             sdk_ready = _local_server_up("http://127.0.0.1:11434/api/tags")
         elif self.id == "lmstudio":
@@ -320,6 +571,12 @@ class CLIBackend:
         if self.id == "antigravity":
             return _cached_models(
                 f"agy:{executable}", lambda: _agy_models(executable)
+            )
+        discovery = _MODEL_DISCOVERY.get(self.id)
+        if discovery:
+            return _cached_models(
+                f"{self.id}:{executable}",
+                lambda: _discover_models(executable, discovery),
             )
         return []
 
@@ -850,8 +1107,164 @@ def _devin_signed_in(executable: str) -> bool | None:
     return "logged in" in (completed.stdout or "").lower()
 
 
+def _devin_acp_models_from_result(result: Any) -> list[str]:
+    """Pick the model choices from an ACP `session/new` result."""
+    if not isinstance(result, dict):
+        return []
+    config_options = result.get("configOptions")
+    if not isinstance(config_options, list):
+        return []
+    for option in config_options:
+        if not isinstance(option, dict):
+            continue
+        if option.get("id") != "model" and option.get("category") != "model":
+            continue
+        choices = option.get("options")
+        if not isinstance(choices, list):
+            continue
+        ids = [
+            choice["value"]
+            for choice in choices
+            if isinstance(choice, dict)
+            and isinstance(choice.get("value"), str)
+            and choice["value"]
+        ]
+        if ids:
+            return list(dict.fromkeys(ids))
+    return []
+
+
+def _devin_acp_models(executable: str, timeout: float = 20.0) -> list[str]:
+    """Read the models the signed-in Devin plan allows over ACP.
+
+    `devin models` lists every model in the registry, including models gated
+    behind a higher plan tier. The CLI's ACP `session/new` config options are
+    filtered by the account plan, so Memo asks the CLI over stdio instead.
+    """
+    import queue
+    import tempfile
+    import threading
+
+    workspace = tempfile.mkdtemp(prefix="memo-devin-models-")
+    try:
+        process = subprocess.Popen(
+            [executable, "acp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            cwd=workspace,
+        )
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(workspace, ignore_errors=True)
+        return []
+
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump() -> None:
+        if process.stdout is None:
+            lines.put(None)
+            return
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    deadline = time.monotonic() + timeout
+
+    def send(payload: dict[str, Any]) -> bool:
+        if process.stdin is None:
+            return False
+        try:
+            process.stdin.write(json.dumps(payload) + "\n")
+            process.stdin.flush()
+            return True
+        except (OSError, ValueError):
+            return False
+
+    def response(wanted_id: int) -> dict[str, Any] | None:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            try:
+                line = lines.get(timeout=remaining)
+            except queue.Empty:
+                return None
+            if line is None:
+                return None
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and message.get("id") == wanted_id:
+                return message
+
+    try:
+        if not send(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {"name": "memo", "version": "1.0"},
+                },
+            }
+        ):
+            return []
+        if response(1) is None:
+            return []
+        if not send(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "session/new",
+                "params": {"cwd": workspace, "mcpServers": []},
+            }
+        ):
+            return []
+        reply = response(2)
+        result = reply.get("result") if isinstance(reply, dict) else None
+        models = _devin_acp_models_from_result(result)
+        session_id = result.get("sessionId") if isinstance(result, dict) else None
+        if isinstance(session_id, str) and session_id:
+            send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/delete",
+                    "params": {"sessionId": session_id},
+                }
+            )
+        return models
+    finally:
+        if process.stdin is not None:
+            try:
+                process.stdin.close()
+            except OSError:
+                pass
+        try:
+            process.terminate()
+            process.wait(timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            try:
+                process.kill()
+            except OSError:
+                pass
+        shutil.rmtree(workspace, ignore_errors=True)
+
+
 def _devin_models(executable: str) -> list[str]:
-    """`devin models` prints indented `<id>  <name>  [pricing]` rows per family."""
+    """Models the signed-in Devin plan allows; text listing as a fallback."""
+    models = _devin_acp_models(executable)
+    if models:
+        return models
+    # Older CLIs without ACP model config: `devin models` prints indented
+    # `<id>  <name>  [pricing]` rows per family.
     output = _run_cli(executable, "models", timeout=20)
     ids: list[str] = []
     for line in output.splitlines():
@@ -865,6 +1278,311 @@ def _devin_models(executable: str) -> list[str]:
             continue
         ids.append(model_id)
     return list(dict.fromkeys(ids))
+
+
+# Headless CLI calls that list the models the CLI can use, in order of
+# preference. JSON output is parsed first; text output falls back to rows.
+_MODEL_DISCOVERY: dict[str, tuple[tuple[str, ...], ...]] = {
+    "qwen": (("--list-models",),),
+    "kimi": (("provider", "catalog", "list", "--json"),),
+    "command-code": (("--list-models",),),
+    "kiro": (
+        ("chat", "--list-models", "--format", "json"),
+        ("chat", "--list-models"),
+    ),
+    "qoder": (("--list-models",), ("--list-models", "-o", "json")),
+    "omp": (("models", "--json"), ("models",)),
+    "gemini": (("models", "--output-format", "json"), ("--list-models",)),
+}
+
+_MODEL_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+-]*$")
+_MODEL_HEADER_WORDS = {
+    "name",
+    "model",
+    "models",
+    "id",
+    "available",
+    "listed",
+    "description",
+    "provider",
+    "context",
+    "input",
+    "output",
+    "price",
+    "size",
+    "modified",
+    "default",
+    "none",
+}
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _file_has_text(path: Path) -> bool:
+    return len(_read_text(path).strip()) > 2
+
+
+def _any_auth_file(directory: Path, names: tuple[str, ...]) -> bool:
+    return any(_file_has_text(directory / name) for name in names)
+
+
+def _copilot_signed_in() -> bool:
+    """Copilot stores signed-in GitHub users in ~/.copilot/config.json."""
+    text = _read_text(Path.home() / ".copilot" / "config.json")
+    return bool(re.search(r'"loggedInUsers"\s*:\s*\[\s*[^\]\s]', text))
+
+
+def _kimi_signed_in() -> bool:
+    """Kimi Code keeps active tokens in <data>/credentials/kimi-code*.json."""
+    root = Path(os.environ.get("KIMI_CODE_HOME") or (Path.home() / ".kimi-code"))
+    credentials = root / "credentials"
+    try:
+        entries = list(credentials.iterdir())
+    except OSError:
+        return False
+    for path in entries:
+        if not re.match(r"^kimi-code(?:-env-[0-9a-f]+)?\.json$", path.name):
+            continue
+        text = _read_text(path)
+        if not text.strip():
+            continue
+        try:
+            token = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(token, dict):
+            continue
+        if token.get("access_token") == "" and token.get("refresh_token") == "":
+            continue
+        return True
+    return False
+
+
+def _kiro_signed_in(executable: str) -> bool:
+    try:
+        completed = subprocess.run(
+            [executable, "whoami", "--format", "json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if completed.returncode != 0:
+        return False
+    output = (completed.stdout or "").strip().lower()
+    return bool(output) and "not logged in" not in output
+
+
+def _cli_status_ready(executable: str, args: tuple[str, ...]) -> bool | None:
+    """Read a CLI's own JSON status output, when it offers one."""
+    try:
+        completed = subprocess.run(
+            [executable, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return False
+    text = (completed.stdout or "").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text.lower() not in {"not logged in", "false", "null"}
+    keys = (
+        "authenticated",
+        "loggedIn",
+        "logged_in",
+        "signedIn",
+        "signed_in",
+        "isAuthenticated",
+    )
+
+    def read_flags(value: object) -> bool | None:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, dict):
+            for key in keys:
+                flag = value.get(key)
+                if isinstance(flag, bool):
+                    return flag
+            for nested in value.values():
+                if isinstance(nested, dict):
+                    found = read_flags(nested)
+                    if found is not None:
+                        return found
+        return None
+
+    flag = read_flags(data)
+    if flag is not None:
+        return flag
+    return None
+
+
+def _omp_signed_in() -> bool:
+    """OMP uses saved provider credentials or the usual provider API keys."""
+    if any(
+        os.environ.get(name)
+        for name in (
+            "ANTHROPIC_API_KEY",
+            "OPENAI_API_KEY",
+            "GEMINI_API_KEY",
+            "GROQ_API_KEY",
+            "OPENROUTER_API_KEY",
+            "XAI_API_KEY",
+            "MISTRAL_API_KEY",
+            "DEEPSEEK_API_KEY",
+        )
+    ):
+        return True
+    root = Path.home() / ".omp"
+    for path in (
+        root / "agent" / "models.yml",
+        root / "agent" / "config.yml",
+        root / "agent" / "auth.json",
+        root / "config.yml",
+        root / "config.json",
+    ):
+        if _file_has_text(path):
+            return True
+    return False
+
+
+def _minimax_code_signed_in() -> bool:
+    """MiniMax Code saves login files under <data dir>/auth or a config key."""
+    data_dir = Path(
+        os.environ.get("MINIMAX_DATA_DIR") or (Path.home() / ".minimax")
+    )
+    auth_dir = data_dir / "auth"
+    login_files = {"auth.json", "auth-state.json", "credentials.enc"}
+    try:
+        pending = [(auth_dir, 4)]
+        while pending:
+            folder, depth = pending.pop()
+            try:
+                entries = list(folder.iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                if entry.is_file() and entry.name in login_files:
+                    return True
+                if entry.is_dir() and depth > 0:
+                    pending.append((entry, depth - 1))
+    except OSError:
+        pass
+    config = _read_text(data_dir / "config.yaml")
+    return bool(
+        re.search(r"^minimaxModelSource:[ \t]*[\"']?minimax_api_key\b", config, re.M)
+        and re.search(
+            r"^minimax_api:[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+apiKey:[ \t]*[\"']?[^\s\"'#]",
+            config,
+            re.M,
+        )
+    )
+
+
+def _clean_model_id(value: str) -> str:
+    value = value.strip().strip("`\"'*,;")
+    if value.startswith("models/"):
+        value = value.removeprefix("models/")
+    if not value or value.lower() in _MODEL_HEADER_WORDS:
+        return ""
+    if not _MODEL_ID_RE.match(value):
+        return ""
+    if len(value) < 2:
+        return ""
+    return value
+
+
+def _json_model_ids(payload: object) -> list[str]:
+    ids: list[str] = []
+    if isinstance(payload, str):
+        cleaned = _clean_model_id(payload)
+        return [cleaned] if cleaned and " " not in payload else []
+    if isinstance(payload, list):
+        for item in payload:
+            ids.extend(_json_model_ids(item))
+        return list(dict.fromkeys(ids))
+    if isinstance(payload, dict):
+        for key in ("id", "modelId", "model_id", "model", "alias", "slug", "name"):
+            value = payload.get(key)
+            if isinstance(value, str):
+                cleaned = _clean_model_id(value)
+                if cleaned:
+                    ids.append(cleaned)
+                    return ids
+        for key, value in payload.items():
+            if key in ("models", "data", "items", "catalog", "providers", "available", "options") or isinstance(value, (list, dict)):
+                ids.extend(_json_model_ids(value))
+        if not ids and all(not isinstance(value, (dict, list)) for value in payload.values()):
+            for key in payload:
+                cleaned = _clean_model_id(key)
+                if cleaned:
+                    ids.append(cleaned)
+    return list(dict.fromkeys(ids))
+
+
+def _line_model_ids(output: str) -> list[str]:
+    ids: list[str] = []
+    for line in output.splitlines():
+        text = line.strip().lstrip("-*•> ").strip()
+        if not text or text.startswith(("#", "available", "no ")):
+            continue
+        candidates = re.findall(r"[A-Za-z0-9][A-Za-z0-9._:/@+()-]*", text)
+        chosen = ""
+        if len(candidates) == 1:
+            chosen = _clean_model_id(candidates[0].rstrip("()"))
+        else:
+            for candidate in candidates:
+                cleaned = _clean_model_id(candidate.rstrip("()"))
+                if cleaned and ("/" in cleaned or any(ch.isdigit() for ch in cleaned) or cleaned.lower() == "auto"):
+                    chosen = cleaned
+                    break
+        if chosen and chosen not in ids:
+            ids.append(chosen)
+    return ids
+
+
+def _discover_models(
+    executable: str, commands: tuple[tuple[str, ...], ...]
+) -> list[str]:
+    decoder = json.JSONDecoder()
+    for command in commands:
+        output = _run_cli(executable, *command, timeout=20)
+        text = output.strip()
+        if not text:
+            continue
+        for opener in ("[", "{"):
+            start = text.find(opener)
+            if start < 0:
+                continue
+            try:
+                payload, _ = decoder.raw_decode(text[start:])
+            except ValueError:
+                continue
+            ids = _json_model_ids(payload)
+            if ids:
+                return ids
+        ids = _line_model_ids(text)
+        if ids:
+            return ids
+    return []
 
 
 def _grok_auth_file_exists() -> bool:
@@ -1069,6 +1787,13 @@ _WINDOWS_INSTALL_COMMANDS = {
     "cursor": "irm 'https://cursor.com/install?win32=true' | iex",
     "grok-build": "irm https://x.ai/cli/unified/install.ps1 | iex",
     "devin": "irm https://static.devin.ai/cli/setup.ps1 | iex",
+    "kimi": "irm https://code.kimi.com/kimi-code/install.ps1 | iex",
+    "droid": "irm https://app.factory.ai/cli/windows | iex",
+    "kiro": "irm 'https://cli.kiro.dev/install.ps1' | iex",
+    "mistral-vibe": (
+        "powershell -ExecutionPolicy ByPass -c "
+        "'irm https://astral.sh/uv/install.ps1 | iex; uv tool install mistral-vibe'"
+    ),
 }
 
 
@@ -1172,6 +1897,123 @@ CLI_BACKENDS: tuple[CLIBackend, ...] = (
         "https://docs.devin.ai/cli",
         "curl -fsSL https://cli.devin.ai/install.sh | bash",
     ),
+    CLIBackend(
+        "copilot",
+        "GitHub Copilot",
+        "copilot",
+        "--model",
+        "isolated",
+        "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
+        "npm install -g @github/copilot",
+    ),
+    CLIBackend(
+        "cline",
+        "Cline",
+        "cline",
+        "--model",
+        "isolated",
+        "https://docs.cline.bot/cli/cli-reference",
+        "npm install -g cline",
+    ),
+    CLIBackend(
+        "qwen",
+        "Qwen Code",
+        "qwen",
+        "--model",
+        "isolated",
+        "https://qwenlm.github.io/qwen-code-docs/en/users/features/headless/",
+        "npm install -g @qwen-code/qwen-code@latest",
+    ),
+    CLIBackend(
+        "kimi",
+        "Kimi Code",
+        "kimi",
+        "--model",
+        "isolated",
+        "https://moonshotai.github.io/kimi-code/en/guides/getting-started.html",
+        "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+    ),
+    CLIBackend(
+        "droid",
+        "Droid",
+        "droid",
+        "--model",
+        "isolated",
+        "https://docs.factory.ai/droid-cli/quickstart",
+        "curl -fsSL https://app.factory.ai/cli | sh",
+    ),
+    CLIBackend(
+        "command-code",
+        "Command Code",
+        "command-code",
+        "--model",
+        "isolated",
+        "https://commandcode.ai/docs/reference/cli",
+        "npm install -g command-code",
+    ),
+    CLIBackend(
+        "kiro",
+        "Kiro",
+        "kiro-cli",
+        "--model",
+        "isolated",
+        "https://kiro.dev/docs/cli/",
+        "curl -fsSL https://cli.kiro.dev/install | bash",
+    ),
+    CLIBackend(
+        "qoder",
+        "Qoder",
+        "qodercli",
+        "--model",
+        "isolated",
+        "https://www.npmjs.com/package/@qoder-ai/qodercli",
+        "npm install -g @qoder-ai/qodercli",
+    ),
+    CLIBackend(
+        "omp",
+        "OMP",
+        "omp",
+        "--model",
+        "isolated",
+        "https://omp.sh/docs/cli",
+        "npm install -g @oh-my-pi/pi-coding-agent",
+    ),
+    CLIBackend(
+        "minimax-code",
+        "MiniMax Code",
+        "mcode",
+        "--model",
+        "isolated",
+        "https://www.npmjs.com/package/@minimax-ai/code",
+        "npm install -g @minimax-ai/code",
+    ),
+    CLIBackend(
+        "mistral-vibe",
+        "Mistral Vibe",
+        "vibe",
+        "--model",
+        "isolated",
+        "https://docs.mistral.ai/vibe/code/cli/install-setup",
+        "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+    ),
+    CLIBackend(
+        "gemini",
+        "Gemini CLI",
+        "gemini",
+        "--model",
+        "isolated",
+        "https://geminicli.com/docs/cli/headless",
+        "npm install -g @google/gemini-cli",
+    ),
+    CLIBackend(
+        "deepseek",
+        "DeepSeek Harness",
+        "dsh",
+        None,
+        "isolated",
+        "https://github.com/deepseek-ai/deepseek-harness",
+        "npm install -g @deepseek-ai/dsh",
+    ),
 )
 
 _BACKENDS_BY_ID = {backend.id: backend for backend in CLI_BACKENDS}
@@ -1205,6 +2047,14 @@ def validate_agent_config(value: object) -> tuple[CLIBackend, str]:
     permission_mode = value.get("permissionMode", "always_ask")
     if permission_mode not in {"full_access", "approve_for_me", "always_ask"}:
         raise ValueError("memo_agent.permissionMode is invalid")
+    thinking_mode = value.get("thinkingMode")
+    if thinking_mode is not None and thinking_mode not in {
+        "off",
+        "low",
+        "medium",
+        "high",
+    }:
+        raise ValueError("memo_agent.thinkingMode is invalid")
     for field in ("allowedComposioTools", "allowedMcpServers"):
         items = value.get(field, [])
         if not isinstance(items, list) or not all(

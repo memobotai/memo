@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { LoaderCircleIcon, Trash2Icon, UsersIcon } from "lucide-react";
+import { LoaderCircleIcon, UsersIcon } from "lucide-react";
 import { CreateAgentDialog } from "@/agents/create-agent-dialog";
 import { useAgents } from "@/agents/agent-provider";
 import type { AgentProfile } from "@/agents/agent-provider";
@@ -7,29 +7,18 @@ import { AgentAvatar } from "@/agents/agent-activity";
 import { CreateAgentGroupDialog } from "@/agents/create-agent-group-dialog";
 import { EditAgentGroupDialog } from "@/agents/edit-agent-group-dialog";
 import { useAgentGroups } from "@/agents/agent-groups";
-import { useBotSettings } from "@/agents/bot-settings";
 import { useWorkspaceStatus } from "@/agents/workspace-status";
 import {
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 import { ContextMenu } from "@/components/ui/context-menu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { BotSettingsDialog } from "@/components/bot-settings-dialog";
-
-function BotStatus({ agent }: Readonly<{ agent: AgentProfile }>) {
-  const bot = useBotSettings(agent);
-  return (
-    <span className="ml-2 rounded-md border border-primary/40 px-1 text-[9px] font-medium text-primary">
-      /{bot.command}
-      {bot.exposeApi ? " · api" : ""}
-    </span>
-  );
-}
 
 function WorkspaceStatusBadge({ scope }: Readonly<{ scope: string }>) {
   const status = useWorkspaceStatus((state) => state.statuses[scope]);
@@ -43,10 +32,13 @@ function WorkspaceStatusBadge({ scope }: Readonly<{ scope: string }>) {
 export function AgentSidebarSection({
   search = "",
 }: Readonly<{ search?: string }>) {
-  const { agents, activeAgent, selectAgent, deleteAgent, duplicateAgent } =
+  const { agents, activeAgent, selectAgent, deleteAgent, duplicateAgent, updateAgentChiefOfStaff } =
     useAgents();
   const { groups, activeGroup, selectGroup, clearActiveGroup, deleteGroup } = useAgentGroups();
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    { type: "agent" | "group"; id: string; name: string } | null
+  >(null);
   const [botSettingsAgentId, setBotSettingsAgentId] = useState<string | null>(null);
   const [editingAgent, setEditingAgent] = useState<AgentProfile | null>(null);
   const visibleAgents = agents.filter((agent) =>
@@ -55,11 +47,29 @@ export function AgentSidebarSection({
       .includes(search.trim().toLowerCase()),
   );
 
-  const remove = async (id: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to delete "${name}"?`)) return;
-    setDeletingId(id);
+  const makeChief = async (agent: AgentProfile) => {
     try {
-      await deleteAgent(id);
+      await updateAgentChiefOfStaff(agent.id, true);
+    } catch (reason) {
+      window.alert(
+        reason instanceof Error
+          ? reason.message
+          : "Could not update the Chief of Staff.",
+      );
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.type === "group") {
+      deleteGroup(pendingDelete.id);
+      setPendingDelete(null);
+      return;
+    }
+    setDeletingId(pendingDelete.id);
+    try {
+      await deleteAgent(pendingDelete.id);
+      setPendingDelete(null);
     } catch (error) {
       window.alert(
         error instanceof Error ? error.message : "Could not delete the agent.",
@@ -76,8 +86,8 @@ export function AgentSidebarSection({
 
   return (
     <SidebarGroup className="shrink-0 px-2.5 pt-3 pb-2">
-      <SidebarGroupLabel className="flex items-center justify-between font-display text-[13px] font-medium text-muted-foreground">
-        <span>Agents</span>
+      <SidebarGroupLabel className="flex items-center justify-between font-mono text-[11px] font-medium text-muted-foreground">
+        <span>agents</span>
         <CreateAgentDialog />
       </SidebarGroupLabel>
       <SidebarGroupContent>
@@ -101,6 +111,13 @@ export function AgentSidebarSection({
                     onClick: () => setBotSettingsAgentId(agent.id),
                   },
                   {
+                    label: agent.isChiefOfStaff
+                      ? "Current Chief of Staff"
+                      : "Make Chief of Staff",
+                    onClick: () => void makeChief(agent),
+                    disabled: agent.isChiefOfStaff || agent.id === "memo",
+                  },
+                  {
                     label: "Duplicate",
                     onClick: () =>
                       void duplicateAgent(agent.id).catch((reason: unknown) =>
@@ -113,7 +130,12 @@ export function AgentSidebarSection({
                   },
                   {
                     label: "Delete",
-                    onClick: () => void remove(agent.id, agent.name),
+                    onClick: () =>
+                      setPendingDelete({
+                        type: "agent",
+                        id: agent.id,
+                        name: agent.name,
+                      }),
                     disabled: agent.builtIn,
                     destructive: true,
                   },
@@ -123,44 +145,26 @@ export function AgentSidebarSection({
                   isActive={agent.id === activeAgent.id}
                   aria-pressed={agent.id === activeAgent.id}
                   onClick={() => chooseAgent(agent.id)}
-                  className="h-11 rounded-sm data-active:bg-muted data-active:text-foreground data-active:ring-0"
+                  className="h-10 gap-1.5 rounded-sm py-1 pr-6 pl-1.5 data-active:bg-muted data-active:text-foreground data-active:ring-0"
                   tooltip={`${agent.name} — ${agent.role}`}
                 >
                   <AgentAvatar
                     agentId={agent.id}
                     body={agent.body}
                     color={agent.color}
-                    className="mx-2 size-6"
+                    className="mx-1 size-5"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center truncate text-sm font-medium">
-                      <span className="truncate">{agent.name}</span>
-                      <BotStatus agent={agent} />
+                    <span className="block truncate text-sm font-medium">
+                      {agent.name}
                     </span>
-                    <span className="block truncate text-xs text-muted-foreground">
+                    <span className="block truncate text-[11px] text-muted-foreground">
                       {agent.role}
                     </span>
                   </span>
                   <WorkspaceStatusBadge scope={`agent.${agent.id}`} />
                 </SidebarMenuButton>
               </ContextMenu>
-              {!agent.builtIn && (
-                <SidebarMenuAction
-                  aria-label={`Delete ${agent.name}`}
-                  disabled={deletingId === agent.id}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void remove(agent.id, agent.name);
-                  }}
-                  className="opacity-55 hover:opacity-100"
-                >
-                  {deletingId === agent.id ? (
-                    <LoaderCircleIcon className="animate-spin" />
-                  ) : (
-                    <Trash2Icon />
-                  )}
-                </SidebarMenuAction>
-              )}
             </SidebarMenuItem>
           ))}
           {visibleAgents.length === 0 && (
@@ -169,8 +173,8 @@ export function AgentSidebarSection({
             </li>
           )}
         </SidebarMenu>
-        <div className="mt-4 flex items-center justify-between px-2 font-display text-[13px] font-medium text-muted-foreground">
-          <span>Groups</span>
+        <div className="mt-4 flex items-center justify-between px-2 font-mono text-[11px] font-medium text-muted-foreground">
+          <span>groups</span>
           <CreateAgentGroupDialog />
         </div>
         <SidebarMenu className="mt-1 gap-1">
@@ -184,9 +188,12 @@ export function AgentSidebarSection({
                   },
                   {
                     label: "Delete group",
-                    onClick: () => {
-                      if (window.confirm(`Are you sure you want to delete group "${group.name}"?`)) deleteGroup(group.id);
-                    },
+                    onClick: () =>
+                      setPendingDelete({
+                        type: "group",
+                        id: group.id,
+                        name: group.name,
+                      }),
                     destructive: true,
                   },
                 ]}
@@ -197,21 +204,12 @@ export function AgentSidebarSection({
                   className="h-10 rounded-sm data-active:bg-muted data-active:text-foreground data-active:ring-0"
                   tooltip={`${group.name} — ${group.memberIds.length} agents`}
                 >
-                  <UsersIcon className="size-4 text-primary" />
+                  <UsersIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{group.name}</span>
                   <WorkspaceStatusBadge scope={`group.${group.id}`} />
                 </SidebarMenuButton>
               </ContextMenu>
               <EditAgentGroupDialog group={group} />
-              <SidebarMenuAction
-                aria-label={`Delete ${group.name}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  if (window.confirm(`Are you sure you want to delete group "${group.name}"?`)) deleteGroup(group.id);
-                }}
-              >
-                <Trash2Icon />
-              </SidebarMenuAction>
             </SidebarMenuItem>
           ))}
         </SidebarMenu>
@@ -228,6 +226,25 @@ export function AgentSidebarSection({
           onClose={() => setEditingAgent(null)}
         />
       )}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open && deletingId === null) setPendingDelete(null);
+        }}
+        title={
+          pendingDelete?.type === "group" ? "Delete group" : "Delete bot"
+        }
+        description={
+          pendingDelete
+            ? `Delete "${pendingDelete.name}"? This cannot be undone.`
+            : ""
+        }
+        busy={
+          pendingDelete?.type === "agent" &&
+          deletingId === pendingDelete.id
+        }
+        onConfirm={() => void confirmDelete()}
+      />
     </SidebarGroup>
   );
 }

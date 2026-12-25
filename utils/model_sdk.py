@@ -320,6 +320,13 @@ class ModelSDK:
             "user",
         }
         arguments.update({key: payload[key] for key in direct_fields if key in payload})
+        reasoning = payload.get("reasoning")
+        if isinstance(reasoning, dict) and reasoning.get("effort") in {
+            "low",
+            "medium",
+            "high",
+        }:
+            arguments["reasoning_effort"] = reasoning["effort"]
         if "max_output_tokens" in payload:
             arguments["max_tokens"] = payload["max_output_tokens"]
         if "tools" in payload:

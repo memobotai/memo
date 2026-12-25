@@ -9,6 +9,7 @@ import {
 } from "@/agents/bot-settings";
 import { Input } from "@/components/ui/input";
 import { ContextMenu } from "@/components/ui/context-menu";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { isActiveComposioStatus } from "@/agents/composio-status";
 import { AvatarEditor } from "@/agents/avatar-editor";
 import { useAvatarExtras } from "@/agents/avatar-extras";
@@ -19,6 +20,8 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
   const { agents, activeAgent, selectAgent, updateAgentColor, updateAgentBody, updateAgentBot, updateAgentModel, updateAgentRuntime, updateAgentChiefOfStaff, duplicateAgent, deleteAgent } =
     useAgents();
   const [selectedBotAgentId, setSelectedBotAgentId] = useState<string | null>(initialAgentId ?? null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const editingAgent = selectedBotAgentId ? agents.find((a) => a.id === selectedBotAgentId) ?? activeAgent : activeAgent;
   const settings = useBotSettings(editingAgent);
   const extras = useAvatarExtras((state) => state.extras[editingAgent.id]);
@@ -38,6 +41,25 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
     (agent, index, values) =>
       values.findIndex((item) => item.id === agent.id) === index,
   );
+  const confirmDelete = async () => {
+    if (!pendingDeleteId) return;
+    setDeletingId(pendingDeleteId);
+    try {
+      await deleteAgent(pendingDeleteId);
+      setPendingDeleteId(null);
+    } catch (reason) {
+      window.alert(
+        reason instanceof Error
+          ? reason.message
+          : "Could not delete the agent.",
+      );
+    } finally {
+      setDeletingId(null);
+    }
+  };
+  const pendingDeleteAgent = pendingDeleteId
+    ? profiles.find((agent) => agent.id === pendingDeleteId)
+    : undefined;
   const update = (changes: Partial<typeof settings>): void =>
     void updateAgentBot(editingAgent.id, changes);
   const toggleTool = (tool: BotTool, enabled: boolean) =>
@@ -110,6 +132,22 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
                     },
                   },
                   {
+                    label: agent.isChiefOfStaff
+                      ? "Current Chief of Staff"
+                      : "Make Chief of Staff",
+                    onClick: () => {
+                      void updateAgentChiefOfStaff(agent.id, true).catch(
+                        (reason: unknown) =>
+                          window.alert(
+                            reason instanceof Error
+                              ? reason.message
+                              : "Could not update the Chief of Staff.",
+                          ),
+                      );
+                    },
+                    disabled: agent.isChiefOfStaff || agent.id === "memo",
+                  },
+                  {
                     label: "Duplicate",
                     onClick: () =>
                       void duplicateAgent(agent.id).catch((reason: unknown) =>
@@ -122,17 +160,7 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
                   },
                   {
                     label: "Delete",
-                    onClick: () => {
-                      if (window.confirm(`Are you sure you want to delete "${agent.name}"?`)) {
-                        void deleteAgent(agent.id).catch((reason: unknown) =>
-                          window.alert(
-                            reason instanceof Error
-                              ? reason.message
-                              : "Could not delete the agent.",
-                          ),
-                        );
-                      }
-                    },
+                    onClick: () => setPendingDeleteId(agent.id),
                     disabled: agent.builtIn,
                     destructive: true,
                   },
@@ -434,6 +462,20 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
       <p className="border-l-2 border-primary pl-3 font-mono text-xs text-muted-foreground">
         {`ACTIVE ${editingAgent.name} /${settings.command || "bot"} · runs with ${editingAgent.cli} · ${editingAgent.model}${settings.exposeApi ? " · api exposed" : ""}`}
       </p>
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        onOpenChange={(open) => {
+          if (!open && deletingId === null) setPendingDeleteId(null);
+        }}
+        title="Delete bot"
+        description={
+          pendingDeleteAgent
+            ? `Delete "${pendingDeleteAgent.name}"? This cannot be undone.`
+            : ""
+        }
+        busy={pendingDeleteId !== null && deletingId === pendingDeleteId}
+        onConfirm={() => void confirmDelete()}
+      />
     </div>
   );
 }

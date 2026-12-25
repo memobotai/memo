@@ -23,6 +23,7 @@ import {
 } from "@/components/tool-group";
 import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
+import { ContextMenu } from "@/components/ui/context-menu";
 import { ComposerVoiceButton } from "@/components/voice";
 import { useAgents } from "@/agents/agent-provider";
 import { getBotSettings } from "@/agents/bot-settings";
@@ -30,6 +31,7 @@ import {
   threadModelKey,
   useThreadModels,
   type PermissionMode,
+  type ThinkingMode,
 } from "@/agents/thread-model-provider";
 import { cn } from "@/lib/utils";
 import {
@@ -46,11 +48,13 @@ import {
   ThreadPrimitive,
   type ToolCallMessagePartComponent,
   useAuiState,
+  useMessageRuntime,
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
   ArrowUpIcon,
   AudioLinesIcon,
+  BrainIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -202,11 +206,11 @@ const ThreadScrollToBottom: FC = () => {
         <TooltipIconButton
           tooltip="Scroll to bottom"
           variant="outline"
-          className="aui-thread-scroll-to-bottom dark:border-border dark:bg-background dark:hover:bg-accent absolute -top-12 z-10 self-center rounded-md p-4 disabled:invisible"
+          className="aui-thread-scroll-to-bottom absolute -top-10 z-10 self-center border border-border bg-background p-2 hover:bg-muted disabled:invisible"
         />
       }
     >
-      <ArrowDownIcon />
+      <ArrowDownIcon className="size-4" />
     </ThreadPrimitive.ScrollToBottom>
   );
 };
@@ -214,13 +218,10 @@ const ThreadScrollToBottom: FC = () => {
 
 const ThreadWelcome: FC = () => {
   return (
-    <section className="memo-welcome mx-auto mb-6 flex w-full max-w-xl flex-col items-center text-center">
-      <h1 className="mt-3 font-display text-3xl text-balance font-medium tracking-tight text-foreground">
+    <section className="memo-welcome mx-auto mb-6 flex w-full max-w-xl flex-col items-start text-left">
+      <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
         What can I help you with today?
       </h1>
-      <p className="mt-2 text-sm text-muted-foreground">
-        Ask anything — I'm is happy to help.
-      </p>
     </section>
   );
 };
@@ -237,13 +238,13 @@ const ThreadSuggestions: FC = () => {
 
 const ThreadSuggestionItem: FC = () => {
   return (
-    <div className="aui-thread-welcome-suggestion-display fade-in slide-in-from-bottom-2 animate-in fill-mode-both duration-200">
+    <div className="aui-thread-welcome-suggestion-display">
       <SuggestionPrimitive.Trigger
         send
         render={
           <Button
             variant="ghost"
-            className="aui-thread-welcome-suggestion text-foreground hover:bg-muted border-border/60 h-auto gap-1.5 rounded-md border px-3.5 py-1.5 text-sm font-normal whitespace-nowrap transition-colors"
+            className="aui-thread-welcome-suggestion text-foreground hover:bg-muted h-auto gap-1.5 px-3 py-1.5 font-mono text-xs font-normal whitespace-nowrap"
           />
         }
       >
@@ -261,7 +262,7 @@ const Composer: FC = () => {
         render={
           <div
             data-slot="aui_composer-shell"
-            className="border-border/60 data-[dragging=true]:border-ring focus-within:border-primary/60 flex w-full flex-col gap-1 rounded-(--composer-radius) border bg-muted p-(--composer-padding) transition-[border-color,box-shadow] focus-within:ring-2 focus-within:ring-primary/15 data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/40"
+            className="border-border data-[dragging=true]:border-brand focus-within:border-brand flex w-full flex-col gap-1 border bg-card p-(--composer-padding) data-[dragging=true]:border-dashed data-[dragging=true]:bg-accent/40"
           />
         }
       >
@@ -270,7 +271,7 @@ const Composer: FC = () => {
           <ComposerAddAttachment />
           <ComposerPrimitive.Input
             placeholder="Ask Memo anything…"
-            className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-2 py-1 text-base outline-none"
+            className="aui-composer-input caret-primary placeholder:text-muted-foreground/80 max-h-32 min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm outline-none"
             rows={1}
             autoFocus
             enterKeyHint="send"
@@ -287,24 +288,28 @@ const PERMISSION_MODES: ReadonlyArray<{
   id: PermissionMode;
   label: string;
   description: string;
+  tag: string;
   icon: typeof ShieldQuestionIcon;
 }> = [
   {
     id: "always_ask",
     label: "Always ask",
     description: "Ask before desktop control.",
+    tag: "ask",
     icon: ShieldQuestionIcon,
   },
   {
     id: "approve_for_me",
     label: "Approve for me",
     description: "Ask before desktop control.",
+    tag: "auto",
     icon: ShieldAlertIcon,
   },
   {
     id: "full_access",
     label: "Full access",
     description: "Run tools without asking.",
+    tag: "all",
     icon: ShieldCheckIcon,
   },
 ];
@@ -346,6 +351,7 @@ const ComposerPermissionMode: FC = () => {
       cli: saved?.cli ?? activeAgent.cli,
       model: saved?.model ?? activeAgent.model,
       permissionMode,
+      thinkingMode: saved?.thinkingMode,
     });
     setOpen(false);
   };
@@ -356,24 +362,25 @@ const ComposerPermissionMode: FC = () => {
         type="button"
         onClick={() => setOpen((value) => !value)}
         className={cn(
-          "flex size-7 items-center justify-center rounded-md transition-colors",
+          "flex h-7 items-center gap-1 border px-1.5 font-mono text-[10px]",
           open
-            ? "bg-accent text-foreground"
-            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            ? "border-brand bg-accent text-foreground"
+            : "border-border text-muted-foreground hover:border-brand hover:text-foreground",
         )}
         aria-label={`Permission mode: ${active.label}`}
         aria-expanded={open}
         title={`Permissions: ${active.label}`}
       >
-        <ActiveIcon className="size-4" />
+        <ActiveIcon className="size-3.5" />
+        {active.tag}
       </button>
       {open && (
         <div
           role="menu"
-          className="border-border/70 bg-popover absolute bottom-9 left-0 z-50 w-60 rounded-xl border p-1.5 shadow-lg"
+          className="border-border bg-popover absolute bottom-9 left-0 z-50 w-64 border p-1.5"
         >
-          <p className="text-muted-foreground px-2.5 pt-1 pb-1.5 text-[10px] font-semibold tracking-wider uppercase">
-            Permissions
+          <p className="text-muted-foreground px-2 pt-1 pb-1.5 font-mono text-[10px]">
+            permissions
           </p>
           {PERMISSION_MODES.map((mode) => {
             const ModeIcon = mode.icon;
@@ -386,16 +393,16 @@ const ComposerPermissionMode: FC = () => {
                 aria-checked={selected}
                 onClick={() => choose(mode.id)}
                 className={cn(
-                  "flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors",
+                  "flex w-full items-start gap-2 px-2 py-1.5 text-left",
                   selected ? "bg-accent" : "hover:bg-accent/60",
                 )}
               >
                 <ModeIcon className="text-muted-foreground mt-0.5 size-4 shrink-0" />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1.5 text-xs font-medium">
-                    {mode.label}
+                  <span className="flex items-center gap-1.5 font-mono text-xs font-medium">
+                    {mode.tag} / {mode.label}
                     {selected && (
-                      <CheckIcon className="text-primary size-3.5" />
+                      <CheckIcon className="text-brand size-3.5" />
                     )}
                   </span>
                   <span className="text-muted-foreground mt-0.5 block text-[11px] leading-snug">
@@ -411,9 +418,184 @@ const ComposerPermissionMode: FC = () => {
   );
 };
 
+const THINKING_MODES: ReadonlyArray<{
+  id: ThinkingMode;
+  label: string;
+  description: string;
+  tag: string;
+}> = [
+  {
+    id: "off",
+    label: "Off",
+    description: "Use the model default.",
+    tag: "off",
+  },
+  {
+    id: "low",
+    label: "Low",
+    description: "Short reasoning.",
+    tag: "low",
+  },
+  {
+    id: "medium",
+    label: "Medium",
+    description: "Balanced reasoning.",
+    tag: "med",
+  },
+  {
+    id: "high",
+    label: "High",
+    description: "Deep reasoning.",
+    tag: "high",
+  },
+];
+
+const ComposerThinkingMode: FC = () => {
+  const { activeAgent } = useAgents();
+  const threadId = useAuiState((s) => s.threads.mainThreadId);
+  const { selections, setSelection } = useThreadModels();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const key = threadModelKey(activeAgent.id, threadId);
+  const saved = selections[key];
+  const current = saved?.thinkingMode ?? "off";
+  const active =
+    THINKING_MODES.find((mode) => mode.id === current) ?? THINKING_MODES[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const choose = (thinkingMode: ThinkingMode) => {
+    setSelection(key, {
+      cli: saved?.cli ?? activeAgent.cli,
+      model: saved?.model ?? activeAgent.model,
+      permissionMode: saved?.permissionMode,
+      thinkingMode,
+    });
+    setOpen(false);
+  };
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "flex h-7 items-center gap-1 border px-1.5 font-mono text-[10px]",
+          open
+            ? "border-brand bg-accent text-foreground"
+            : "border-border text-muted-foreground hover:border-brand hover:text-foreground",
+        )}
+        aria-label={`Thinking mode: ${active.label}`}
+        aria-expanded={open}
+        title={`Thinking: ${active.label}`}
+      >
+        <BrainIcon className="size-3.5" />
+        {active.tag}
+      </button>
+      {open && (
+        <div
+          role="menu"
+          className="border-border bg-popover absolute right-0 bottom-9 z-50 w-56 border p-1.5"
+        >
+          <p className="text-muted-foreground px-2 pt-1 pb-1.5 font-mono text-[10px]">
+            thinking
+          </p>
+          {THINKING_MODES.map((mode) => {
+            const selected = mode.id === current;
+            return (
+              <button
+                key={mode.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={selected}
+                onClick={() => choose(mode.id)}
+                className={cn(
+                  "flex w-full items-start gap-2 px-2 py-1.5 text-left",
+                  selected ? "bg-accent" : "hover:bg-accent/60",
+                )}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 font-mono text-xs font-medium">
+                    {mode.tag} / {mode.label}
+                    {selected && (
+                      <CheckIcon className="text-brand size-3.5" />
+                    )}
+                  </span>
+                  <span className="text-muted-foreground mt-0.5 block text-[11px] leading-snug">
+                    {mode.description}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const copyMessageText = (text: string) => {
+  void navigator.clipboard?.writeText(text).catch(() => {});
+};
+
+const MessageContextMenu: FC<
+  PropsWithChildren<{
+    kind: "user" | "assistant";
+    className?: string;
+  }>
+> = ({ kind, className, children }) => {
+  const messageRuntime = useMessageRuntime();
+  const isRunning = useAuiState((s) => s.thread.isRunning);
+  const items =
+    kind === "user"
+      ? [
+          {
+            label: "Copy message",
+            onClick: () =>
+              copyMessageText(messageRuntime.unstable_getCopyText()),
+          },
+          {
+            label: "Edit message",
+            onClick: () => messageRuntime.composer.beginEdit(),
+          },
+        ]
+      : [
+          {
+            label: "Copy message",
+            onClick: () =>
+              copyMessageText(messageRuntime.unstable_getCopyText()),
+          },
+          {
+            label: "Regenerate",
+            onClick: () => messageRuntime.reload(),
+            disabled: isRunning,
+          },
+        ];
+  return (
+    <ContextMenu className={className} items={items}>
+      {children}
+    </ContextMenu>
+  );
+};
+
 const ComposerAction: FC = () => {
   return (
     <div className="aui-composer-action-wrapper flex shrink-0 items-center gap-1">
+      <ComposerThinkingMode />
       <ComposerPermissionMode />
       <AuiIf condition={(s) => s.thread.capabilities.dictation}>
         <ComposerVoiceButton />
@@ -427,7 +609,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              className="aui-composer-send size-7 rounded-full bg-brand text-brand-foreground hover:bg-brand/90"
+              className="aui-composer-send size-7 border border-brand bg-brand p-0 text-brand-foreground hover:bg-brand/90"
               aria-label="Send message"
             />
           }
@@ -442,7 +624,7 @@ const ComposerAction: FC = () => {
               type="button"
               variant="default"
               size="icon"
-              className="aui-composer-cancel size-7 rounded-md"
+              className="aui-composer-cancel size-7 p-0"
               aria-label="Stop generating"
             />
           }
@@ -457,7 +639,7 @@ const ComposerAction: FC = () => {
 const MessageError: FC = () => {
   return (
     <MessagePrimitive.Error>
-      <ErrorPrimitive.Root className="aui-message-error-root border-destructive bg-destructive/10 text-destructive dark:bg-destructive/5 mt-2 rounded-md border p-3 text-sm dark:text-red-200">
+      <ErrorPrimitive.Root className="aui-message-error-root border-destructive bg-destructive/10 text-destructive dark:bg-destructive/5 mt-2 border p-2 font-mono text-xs dark:text-red-200">
         <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2" />
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
@@ -481,10 +663,11 @@ const AssistantMessage: FC = () => {
       data-role="assistant"
       className="fade-in slide-in-from-bottom-1 animate-in relative -mb-7.5 pb-7.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
     >
-      <div
-        data-slot="aui_assistant-message-content"
-        className="aui-assistant-bubble relative w-fit max-w-[min(35rem,80%,calc(100%-82px))] rounded-[22px] bg-(--assistant-bubble) px-4 py-3 text-[15px] text-foreground leading-relaxed wrap-break-word"
-      >
+      <MessageContextMenu kind="assistant">
+        <div
+          data-slot="aui_assistant-message-content"
+          className="aui-assistant-bubble relative w-full max-w-none border-l-2 border-border py-1 pl-3 text-[14px] text-foreground leading-relaxed wrap-break-word"
+        >
         <MessagePrimitive.GroupedParts
           groupBy={groupPartByType<
             "group-chainOfThought" | "group-reasoning" | "group-tool"
@@ -534,7 +717,7 @@ const AssistantMessage: FC = () => {
                   <img
                     src={part.image}
                     alt="AI-generated"
-                    className="border-border my-3 max-h-[70vh] w-auto max-w-full rounded-xl border object-contain shadow-sm"
+                    className="border-border my-3 max-h-[70vh] w-auto max-w-full border object-contain"
                   />
                 );
               case "reasoning":
@@ -547,21 +730,20 @@ const AssistantMessage: FC = () => {
                 return (
                   <span
                     data-slot="aui_assistant-message-indicator"
-                    className="aui-typing-dots inline-flex items-center gap-1 py-1"
+                    className="aui-typing-dots inline-flex items-center py-1"
                     aria-label="Assistant is working"
                   >
-                    <i />
-                    <i />
-                    <i />
+                    ...
                   </span>
                 );
               default:
                 return null;
             }
           }}
-        </MessagePrimitive.GroupedParts>
-        <MessageError />
-      </div>
+          </MessagePrimitive.GroupedParts>
+          <MessageError />
+        </div>
+      </MessageContextMenu>
 
       <div
         data-slot="aui_assistant-message-footer"
@@ -648,14 +830,19 @@ const UserMessage: FC = () => {
     >
       <UserMessageAttachments />
 
-      <div className="aui-user-message-content-wrapper relative col-start-2 w-fit max-w-full justify-self-end">
-        <div className="aui-user-message-content peer relative rounded-[22px] bg-(--user-bubble) px-4 py-3 text-[15px] text-(--user-bubble-foreground) whitespace-pre-wrap wrap-break-word empty:hidden">
-          <MessagePrimitive.Parts />
+      <MessageContextMenu
+        kind="user"
+        className="relative col-start-2 w-fit max-w-full justify-self-end"
+      >
+        <div className="aui-user-message-content-wrapper relative w-fit max-w-full">
+          <div className="aui-user-message-content peer relative border-l-2 border-brand bg-muted/50 px-3 py-2 text-[14px] text-foreground whitespace-pre-wrap wrap-break-word empty:hidden">
+            <MessagePrimitive.Parts />
+          </div>
+          <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
+            <UserActionBar />
+          </div>
         </div>
-        <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
-          <UserActionBar />
-        </div>
-      </div>
+      </MessageContextMenu>
 
       <BranchPicker
         data-slot="aui_user-branch-picker"
@@ -689,9 +876,9 @@ const EditComposer: FC = () => {
       data-slot="aui_edit-composer-wrapper"
       className="flex flex-col px-2 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
     >
-      <ComposerPrimitive.Root className="aui-edit-composer-root border-border/60 dark:border-muted-foreground/15 ms-auto flex w-full max-w-[85%] flex-col rounded-(--composer-radius) border bg-(--composer-bg) shadow-[0_4px_16px_-8px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] dark:shadow-none">
+      <ComposerPrimitive.Root className="aui-edit-composer-root border-border ms-auto flex w-full max-w-[85%] flex-col border bg-card">
         <ComposerPrimitive.Input
-          className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-base outline-none"
+          className="aui-edit-composer-input text-foreground min-h-14 w-full resize-none bg-transparent px-3 pt-2 pb-1 text-sm outline-none"
           autoFocus
         />
         <div className="aui-edit-composer-footer mx-2.5 mb-2.5 flex items-center gap-1.5 self-end">
@@ -700,14 +887,14 @@ const EditComposer: FC = () => {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-8 rounded-md px-3.5"
+                className="h-8 px-3 font-mono text-xs"
               />
             }
           >
             Cancel
           </ComposerPrimitive.Cancel>
           <ComposerPrimitive.Send
-            render={<Button size="sm" className="h-8 rounded-md px-3.5" />}
+            render={<Button size="sm" className="h-8 px-3 font-mono text-xs" />}
           >
             Update
           </ComposerPrimitive.Send>

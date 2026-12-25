@@ -8,11 +8,11 @@ import {
   isValidElement,
 } from "react";
 import {
-  XIcon,
-  PlusIcon,
   FileText,
   Loader2Icon,
   AlertCircleIcon,
+  PlusIcon,
+  XIcon,
 } from "lucide-react";
 import {
   AttachmentPrimitive,
@@ -280,7 +280,7 @@ export const ComposerAddAttachment: FC = () => {
           side="bottom"
           variant="ghost"
           size="icon"
-          className="aui-composer-add-attachment hover:bg-muted-foreground/15 dark:border-muted-foreground/15 dark:hover:bg-muted-foreground/30 size-7 rounded-md p-1 text-xs font-semibold"
+          className="aui-composer-add-attachment size-7 p-0 font-mono text-base hover:bg-muted"
           aria-label="Add Attachment"
         />
       }

@@ -8,6 +8,8 @@ from unittest import TestCase, mock
 
 from utils.gateway.cli_backends import (
     CLI_BACKENDS,
+    _devin_acp_models_from_result,
+    _devin_models,
     _hermes_catalog_ids,
     _hermes_models,
     executable_search_path,
@@ -32,6 +34,19 @@ class CLIBackendRegistryTests(TestCase):
                 "hermes",
                 "pi",
                 "devin",
+                "copilot",
+                "cline",
+                "qwen",
+                "kimi",
+                "droid",
+                "command-code",
+                "kiro",
+                "qoder",
+                "omp",
+                "minimax-code",
+                "mistral-vibe",
+                "gemini",
+                "deepseek",
             },
         )
 
@@ -49,6 +64,14 @@ class CLIBackendRegistryTests(TestCase):
 
         with self.assertRaisesRegex(ValueError, "Unknown CLI backend"):
             validate_agent_config({"cli": "unknown", "model": "model"})
+
+        validate_agent_config(
+            {"cli": "codex", "model": "gpt-5.6-luna", "thinkingMode": "high"}
+        )
+        with self.assertRaisesRegex(ValueError, "thinkingMode is invalid"):
+            validate_agent_config(
+                {"cli": "codex", "model": "gpt-5.6-luna", "thinkingMode": "deep"}
+            )
 
     @mock.patch("utils.gateway.cli_backends._login_shell_path")
     @mock.patch("utils.gateway.cli_backends.Path.home")
@@ -126,6 +149,69 @@ class CLIBackendRegistryTests(TestCase):
             timeout=5,
             check=False,
         )
+
+
+class DevinModelDiscoveryTests(TestCase):
+    def test_acp_config_options_yield_plan_models(self) -> None:
+        result = {
+            "sessionId": "session-1",
+            "configOptions": [
+                {"id": "mode", "options": [{"value": "accept-edits"}]},
+                {
+                    "id": "model",
+                    "category": "model",
+                    "options": [
+                        {"value": "swe-2-flash-medium"},
+                        {"value": "swe-1-6-slow"},
+                        {"value": "swe-2-flash-medium"},
+                    ],
+                },
+            ],
+        }
+        self.assertEqual(
+            _devin_acp_models_from_result(result),
+            ["swe-2-flash-medium", "swe-1-6-slow"],
+        )
+
+    def test_missing_acp_model_config_yields_nothing(self) -> None:
+        self.assertEqual(_devin_acp_models_from_result(None), [])
+        self.assertEqual(_devin_acp_models_from_result({}), [])
+        self.assertEqual(
+            _devin_acp_models_from_result(
+                {"configOptions": [{"id": "mode", "options": []}]}
+            ),
+            [],
+        )
+
+    @mock.patch("utils.gateway.cli_backends._run_cli")
+    @mock.patch("utils.gateway.cli_backends._devin_acp_models")
+    def test_models_come_from_the_signed_in_plan(
+        self, acp: mock.Mock, run: mock.Mock
+    ) -> None:
+        acp.return_value = ["swe-2-flash-medium", "swe-1-6-slow"]
+
+        self.assertEqual(
+            _devin_models("/usr/bin/devin"),
+            ["swe-2-flash-medium", "swe-1-6-slow"],
+        )
+        acp.assert_called_once_with("/usr/bin/devin")
+        run.assert_not_called()
+
+    @mock.patch("utils.gateway.cli_backends._run_cli")
+    @mock.patch("utils.gateway.cli_backends._devin_acp_models")
+    def test_text_list_is_the_fallback(
+        self, acp: mock.Mock, run: mock.Mock
+    ) -> None:
+        acp.return_value = []
+        run.return_value = (
+            "Available models (2 families)\n"
+            "\n"
+            "SWE (swe)\n"
+            "  aliases: swe\n"
+            "  swe-2-high  SWE-2 High  [$0.5 / 1M Input]\n"
+        )
+
+        self.assertEqual(_devin_models("/usr/bin/devin"), ["swe-2-high"])
 
 
 class HermesModelDiscoveryTests(TestCase):

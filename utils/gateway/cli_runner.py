@@ -21,7 +21,25 @@ from utils.gateway.cli_backends import CLI_BACKENDS
 from utils.gateway.sdk import SDKResponseStream
 from utils.model_sdk import _responses_input_to_messages
 
-RUNNER_BACKENDS = {"opencode", "hermes", "cursor", "devin"}
+RUNNER_BACKENDS = {
+    "opencode",
+    "hermes",
+    "cursor",
+    "devin",
+    "copilot",
+    "cline",
+    "qwen",
+    "kimi",
+    "droid",
+    "command-code",
+    "kiro",
+    "qoder",
+    "omp",
+    "minimax-code",
+    "mistral-vibe",
+    "gemini",
+    "deepseek",
+}
 
 # Backends that also have a headless CLI runner used only when the preferred
 # SDK/provider path fails (e.g. no API key for the provider prefix).
@@ -125,6 +143,12 @@ def _prompt_text(payload: dict[str, Any]) -> str:
         if text.strip():
             parts.append(f"{role}: {text}")
     return "\n\n".join(parts)
+
+
+def _thinking_mode(agent: dict[str, Any] | None) -> str | None:
+    agent = agent if isinstance(agent, dict) else {}
+    mode = agent.get("thinkingMode")
+    return mode if mode in {"off", "low", "medium", "high"} else None
 
 
 def _memo_tool_groups(agent: dict[str, Any] | None) -> list[str]:
@@ -245,6 +269,9 @@ def _codex_args(model: str | None, prompt: str, agent: dict[str, Any] | None) ->
         "-c",
         f"mcp_servers.memo.args={json.dumps(server['args'])}",
     ]
+    thinking = _thinking_mode(agent)
+    if thinking in {"low", "medium", "high"}:
+        args += ["--effort", thinking]
     args.append(prompt)
     return args
 
@@ -321,14 +348,180 @@ _DEVIN_PERMISSION_ARGS = {
 
 def _devin_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
     # `devin -p` prints the reply to stdout and exits; --permission-mode
-    # picks how much the agent may do without asking.
-    args = ["-p", prompt]
+    # picks how much the agent may do without asking. Print mode cannot show
+    # the workspace trust prompt, so skip the trust check for Memo's
+    # per-agent scratch workspaces.
+    args = ["-p", prompt, "--respect-workspace-trust", "false"]
     if model and model != "default":
         args += ["--model", model]
     agent = agent if isinstance(agent, dict) else {}
     args += _DEVIN_PERMISSION_ARGS.get(
         str(agent.get("permissionMode") or "always_ask"), []
     )
+    return args
+
+
+def _permission_mode(agent: dict[str, Any] | None) -> str:
+    agent = agent if isinstance(agent, dict) else {}
+    return str(agent.get("permissionMode") or "always_ask")
+
+
+def _with_model(args: list[str], model: str | None, flag: str) -> list[str]:
+    if model and model not in {"default", "agent-default"}:
+        args += [flag, model]
+    return args
+
+
+def _copilot_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # `copilot -p` prints the reply and exits. `--output-format text` keeps
+    # the response plain; `--no-color` strips ANSI decorations.
+    args = ["-p", prompt, "--output-format", "text", "--no-color"]
+    _with_model(args, model, "--model")
+    mode = _permission_mode(agent)
+    if mode == "full_access":
+        args.append("--allow-all")
+    elif mode == "approve_for_me":
+        args.append("--allow-all-tools")
+    return args
+
+
+def _cline_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # Cline's one-turn print mode approves tools for the turn on its own.
+    args: list[str] = []
+    _with_model(args, model, "-m")
+    args.append(prompt)
+    return args
+
+
+def _qwen_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["-p", prompt, "--output-format", "text"]
+    _with_model(args, model, "--model")
+    mode = _permission_mode(agent)
+    if mode == "full_access":
+        args.append("--yolo")
+    elif mode == "approve_for_me":
+        args += ["--approval-mode", "auto-edit"]
+    return args
+
+
+def _kimi_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # `kimi -p` prints the reply and auto-approves its own tools.
+    args = ["-p", prompt, "--output-format", "text"]
+    _with_model(args, model, "-m")
+    return args
+
+
+_DROID_PERMISSION_ARGS = {
+    "full_access": ["--skip-permissions-unsafe"],
+    "approve_for_me": ["--auto", "high"],
+}
+
+
+def _droid_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["exec", prompt, "--output-format", "text"]
+    _with_model(args, model, "-m")
+    args += _DROID_PERMISSION_ARGS.get(_permission_mode(agent), [])
+    return args
+
+
+def _command_code_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["-p", prompt, "--output-format", "text"]
+    _with_model(args, model, "-m")
+    if _permission_mode(agent) == "full_access":
+        args.append("--yolo")
+    return args
+
+
+def _kiro_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # Kiro's non-interactive chat prints plain text; --v3 picks the current
+    # agent engine.
+    args = ["chat", "--no-interactive", prompt, "--v3"]
+    _with_model(args, model, "--model")
+    if _permission_mode(agent) == "full_access":
+        args.append("--trust-all-tools")
+    return args
+
+
+def _qoder_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["-p", prompt, "--output-format", "text"]
+    _with_model(args, model, "-m")
+    if _permission_mode(agent) == "full_access":
+        args.append("--yolo")
+    return args
+
+
+def _omp_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # OMP print mode defaults to yolo and prints the reply.
+    args = ["-p", prompt]
+    _with_model(args, model, "--model")
+    return args
+
+
+_MINIMAX_PERMISSION_ARGS = {
+    "full_access": ["--permission", "full"],
+    "approve_for_me": ["--permission", "smart"],
+    "always_ask": ["--permission", "off"],
+}
+
+
+def _minimax_code_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["exec", prompt, "--output-format", "text"]
+    _with_model(args, model, "--model")
+    args += _MINIMAX_PERMISSION_ARGS.get(_permission_mode(agent), [])
+    return args
+
+
+def _mistral_vibe_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["-p", prompt, "--output", "text"]
+    _with_model(args, model, "--model")
+    if _permission_mode(agent) in {"full_access", "approve_for_me"}:
+        args.append("--auto-approve")
+    return args
+
+
+def _gemini_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    args = ["-p", prompt, "--output-format", "text"]
+    _with_model(args, model, "-m")
+    mode = _permission_mode(agent)
+    if mode == "full_access":
+        args.append("--yolo")
+    elif mode == "approve_for_me":
+        args += ["--approval-mode", "auto_edit"]
+    return args
+
+
+def _deepseek_args(
+    model: str | None, prompt: str, agent: dict[str, Any] | None
+) -> list[str]:
+    # DeepSeek Harness's headless profile picks its model from the provider
+    # credentials; it has no --model flag in headless mode.
+    args = ["--profile", "headless", prompt]
+    if _permission_mode(agent) == "full_access":
+        args += ["--approval-policy", "never"]
     return args
 
 
@@ -341,10 +534,40 @@ _COMMANDS = {
     "cursor": _cursor_args,
     "grok-build": _grok_args,
     "devin": _devin_args,
+    "copilot": _copilot_args,
+    "cline": _cline_args,
+    "qwen": _qwen_args,
+    "kimi": _kimi_args,
+    "droid": _droid_args,
+    "command-code": _command_code_args,
+    "kiro": _kiro_args,
+    "qoder": _qoder_args,
+    "omp": _omp_args,
+    "minimax-code": _minimax_code_args,
+    "mistral-vibe": _mistral_vibe_args,
+    "gemini": _gemini_args,
+    "deepseek": _deepseek_args,
 }
 
 # Backends whose headless mode prints plain text rather than JSONL events.
-_PLAIN_BACKENDS = {"cursor", "grok-build", "devin"}
+_PLAIN_BACKENDS = {
+    "cursor",
+    "grok-build",
+    "devin",
+    "copilot",
+    "cline",
+    "qwen",
+    "kimi",
+    "droid",
+    "command-code",
+    "kiro",
+    "qoder",
+    "omp",
+    "minimax-code",
+    "mistral-vibe",
+    "gemini",
+    "deepseek",
+}
 
 # Backends that receive Memo's tools through the local MCP server.
 _MCP_BACKENDS = {"opencode", "claude", "codex"}
@@ -365,6 +588,12 @@ def _mcp_server_command() -> list[str]:
 def _cli_env(backend_id: str, agent: dict[str, Any] | None) -> dict[str, str]:
     """Environment for a CLI backend, including Memo's MCP tool scoping."""
     env = _memo_env(agent)
+    if backend_id == "claude":
+        budget = {"low": "2048", "medium": "8192", "high": "16384"}.get(
+            _thinking_mode(agent) or ""
+        )
+        if budget:
+            env["MAX_THINKING_TOKENS"] = budget
     if backend_id != "opencode":
         return env
 

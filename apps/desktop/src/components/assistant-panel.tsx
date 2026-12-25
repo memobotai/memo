@@ -22,11 +22,11 @@ import {
 } from "@/components/thread-list";
 
 const ASSISTANT_TABS = [
-  { id: "threads", label: "Threads", Icon: MessagesSquareIcon },
-  { id: "desktop", label: "Desktop", Icon: MonitorIcon },
-  { id: "model", label: "Model", Icon: CpuIcon },
-  { id: "reminders", label: "Reminders", Icon: BellIcon },
-  { id: "activity", label: "Activity", Icon: ActivityIcon },
+  { id: "threads", label: "threads", Icon: MessagesSquareIcon },
+  { id: "desktop", label: "desktop", Icon: MonitorIcon },
+  { id: "model", label: "model", Icon: CpuIcon },
+  { id: "reminders", label: "reminders", Icon: BellIcon },
+  { id: "activity", label: "activity", Icon: ActivityIcon },
 ] as const;
 
 export type AssistantTab = (typeof ASSISTANT_TABS)[number]["id"];
@@ -36,9 +36,9 @@ function ThreadsTab() {
   const { activeGroup, clearActiveGroup } = useAgentGroups();
   return (
     <div className="grid max-h-[60vh] min-h-0 grid-cols-[150px_1fr]">
-      <div className="overflow-y-auto border-r border-border/60 bg-muted/20 p-2">
-        <p className="px-2 py-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-          Assistants
+      <div className="overflow-y-auto border-r border-border/60 p-2">
+        <p className="px-2 py-1.5 font-mono text-[10px] text-muted-foreground">
+          assistants
         </p>
         <div className="grid gap-1">
           {agents.map((agent) => (
@@ -69,8 +69,8 @@ function ThreadsTab() {
       </div>
       <div className="min-w-0 overflow-y-auto p-2">
         <div className="flex items-center justify-between px-2 py-1.5">
-          <p className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
-            {activeGroup?.name ?? activeAgent.name} threads
+          <p className="font-mono text-[10px] text-muted-foreground">
+            threads · {activeGroup?.name ?? activeAgent.name}
           </p>
         </div>
         <ThreadListRoot>
@@ -130,7 +130,7 @@ export function AssistantPanel({
       <div
         role="tablist"
         aria-label="Assistant panel"
-        className="flex gap-1 border-b border-border/60 px-2 py-1.5"
+        className="flex gap-1 border-b border-border px-2 py-1.5"
       >
         {ASSISTANT_TABS.map(({ id, label, Icon }) => (
           <button
@@ -140,9 +140,9 @@ export function AssistantPanel({
             aria-selected={tab === id}
             onClick={() => onTabChange(id)}
             className={cn(
-              "flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors",
+              "flex h-7 items-center gap-1.5 px-2 font-mono text-xs",
               tab === id
-                ? "bg-accent text-accent-foreground"
+                ? "border-b-2 border-brand bg-accent text-foreground"
                 : "text-muted-foreground hover:bg-muted hover:text-foreground",
             )}
           >

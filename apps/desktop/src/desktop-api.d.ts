@@ -34,6 +34,7 @@ declare global {
             computerTarget: "host" | "local_vm" | "vps";
             allowedTools?: readonly string[];
             permissionMode: "full_access" | "approve_for_me" | "always_ask";
+            thinkingMode?: "off" | "low" | "medium" | "high";
             allowedComposioTools: readonly string[];
             allowedMcpServers: readonly string[];
           };

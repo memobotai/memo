@@ -28,7 +28,9 @@ import {
   ThreadModelProvider,
   threadModelKey,
   useThreadModels,
+  DEFAULT_THINKING_MODE,
   type PermissionMode,
+  type ThinkingMode,
 } from "@/agents/thread-model-provider";
 import { botSystemPrompt, getBotSettings } from "@/agents/bot-settings";
 import { useAgentGroups } from "@/agents/agent-groups";
@@ -165,6 +167,7 @@ const createModelAdapter = (
   workspace?: Readonly<{ scope: string; label: string }>,
   onFinish?: (result: WorkspaceRunResult) => void,
   permissionModeOverride?: PermissionMode,
+  thinkingModeOverride?: ThinkingMode,
 ): ChatModelAdapter => ({
   async *run({ messages, abortSignal }) {
     setAgentActivity(agent.id, "loading");
@@ -210,6 +213,7 @@ const createModelAdapter = (
         computerTarget: agent.computerTarget,
         allowedTools: botSettings.allowedTools,
         permissionMode: permissionModeOverride ?? botSettings.permissionMode,
+        thinkingMode: thinkingModeOverride ?? DEFAULT_THINKING_MODE,
         allowedComposioTools: botSettings.allowedComposioTools,
         allowedMcpServers: botSettings.allowedMcpServers,
       },
@@ -393,6 +397,7 @@ const createGroupModelAdapter = (
   members: readonly AgentProfile[],
   scope: string,
   permissionModeOverride?: PermissionMode,
+  thinkingModeOverride?: ThinkingMode,
 ): ChatModelAdapter => ({
   async *run(options) {
     useWorkspaceStatus.getState().start(scope);
@@ -411,7 +416,7 @@ const createGroupModelAdapter = (
         for await (const update of iterateModelRun(
           createModelAdapter(member, context, undefined, (result) => {
             memberResult.current = result;
-          }, permissionModeOverride),
+          }, permissionModeOverride, thinkingModeOverride),
           options,
         )) {
           latest = [...update.content];
@@ -468,6 +473,7 @@ function RuntimeSessionContent({
     model: saved?.model ?? primaryAgent.model,
   };
   const permissionModeOverride = saved?.permissionMode;
+  const thinkingModeOverride = saved?.thinkingMode ?? DEFAULT_THINKING_MODE;
   const effectiveMembers = groupName
     ? members.map((member) => ({
         ...member,
@@ -481,10 +487,10 @@ function RuntimeSessionContent({
     () => ({
       run: (options) =>
         groupName
-          ? createGroupModelAdapter(groupName, membersRef.current, scope, permissionModeOverride).run(options)
-          : createModelAdapter(membersRef.current[0], "", { scope, label: membersRef.current[0].name }, undefined, permissionModeOverride).run(options),
+          ? createGroupModelAdapter(groupName, membersRef.current, scope, permissionModeOverride, thinkingModeOverride).run(options)
+          : createModelAdapter(membersRef.current[0], "", { scope, label: membersRef.current[0].name }, undefined, permissionModeOverride, thinkingModeOverride).run(options),
     }),
-    [groupName, scope, permissionModeOverride],
+    [groupName, scope, permissionModeOverride, thinkingModeOverride],
   );
   const adapter = useMemo(
     () => createThreadListAdapter(scope, scope === "agent.memo"),

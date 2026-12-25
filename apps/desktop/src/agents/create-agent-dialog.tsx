@@ -6,12 +6,21 @@ import {
   AgentWizardProgress,
   DEFAULT_AGENT_SOUL,
 } from "@/agents/agent-wizard-ui";
-import { AGENT_PRESETS, type AgentPreset } from "@/agents/agent-presets";
+import {
+  AGENT_PRESETS,
+  CHIEF_OF_STAFF_DEFAULTS,
+  CHIEF_OF_STAFF_PRESET,
+  type AgentPreset,
+} from "@/agents/agent-presets";
 import { AGENT_STYLES } from "@/agents/agent-personality";
 import { useAgents, type AgentProfile } from "@/agents/agent-provider";
 import { CLI_OPTIONS, type CLIBackendId } from "@/agents/cli-options";
 import { RuntimeModelPicker } from "@/agents/model-sidebar";
-import { DEFAULT_AGENT_COLOR, moderatedAgentColor } from "@/agents/agent-color";
+import {
+  agentColorHex,
+  DEFAULT_AGENT_COLOR,
+  moderatedAgentColor,
+} from "@/agents/agent-color";
 import { COMPOSIO_TOOLKITS } from "@/agents/composio-options";
 import { ComposioPanel } from "@/components/composio-panel";
 import { Button } from "@/components/ui/button";
@@ -41,20 +50,34 @@ export function CreateAgentDialog({
 }>) {
   const { createAgent, updateAgent } = useAgents();
   const editing = agent !== null;
+  const setupPreset = onboarding ? CHIEF_OF_STAFF_PRESET : AGENT_PRESETS[0];
+  const setupStyle: string = onboarding
+    ? CHIEF_OF_STAFF_DEFAULTS.style
+    : "balanced";
+  const setupSoul: string = onboarding
+    ? CHIEF_OF_STAFF_DEFAULTS.soul
+    : DEFAULT_AGENT_SOUL;
+  const setupColor: string = onboarding
+    ? CHIEF_OF_STAFF_DEFAULTS.color
+    : DEFAULT_AGENT_COLOR;
+  const setupCli: CLIBackendId = onboarding
+    ? CHIEF_OF_STAFF_DEFAULTS.cli
+    : "codex";
+  const setupModel: string = onboarding
+    ? CHIEF_OF_STAFF_DEFAULTS.model
+    : "gpt-5.6-luna";
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
-  const [presetId, setPresetId] = useState("general");
-  const [style, setStyle] = useState("balanced");
-  const [name, setName] = useState("Assistant");
-  const [role, setRole] = useState("General assistant");
-  const [description, setDescription] = useState(AGENT_PRESETS[0].description);
-  const [soul, setSoul] = useState(DEFAULT_AGENT_SOUL);
-  const [instructions, setInstructions] = useState(
-    AGENT_PRESETS[0].instructions,
-  );
-  const [color, setColor] = useState(DEFAULT_AGENT_COLOR);
-  const [cli, setCli] = useState<CLIBackendId>("codex");
-  const [model, setModel] = useState("gpt-5.6-luna");
+  const [presetId, setPresetId] = useState(setupPreset.id);
+  const [style, setStyle] = useState(setupStyle);
+  const [name, setName] = useState(setupPreset.name);
+  const [role, setRole] = useState(setupPreset.role);
+  const [description, setDescription] = useState(setupPreset.description);
+  const [soul, setSoul] = useState(setupSoul);
+  const [instructions, setInstructions] = useState(setupPreset.instructions);
+  const [color, setColor] = useState(setupColor);
+  const [cli, setCli] = useState<CLIBackendId>(setupCli);
+  const [model, setModel] = useState(setupModel);
   const [composioEnabled, setComposioEnabled] = useState(false);
   const [computerTarget, setComputerTarget] = useState<
     "host" | "local_vm" | "vps"
@@ -76,12 +99,12 @@ export function CreateAgentDialog({
   };
   const reset = () => {
     setStep(0);
-    choosePreset(AGENT_PRESETS[0]);
-    setStyle("balanced");
-    setSoul(DEFAULT_AGENT_SOUL);
-    setColor(DEFAULT_AGENT_COLOR);
-    setCli("codex");
-    setModel("gpt-5.6-luna");
+    choosePreset(setupPreset);
+    setStyle(setupStyle);
+    setSoul(setupSoul);
+    setColor(setupColor);
+    setCli(setupCli);
+    setModel(setupModel);
     setComposioEnabled(false);
     setComputerTarget("host");
     setComposioToolkits([]);
@@ -126,7 +149,9 @@ export function CreateAgentDialog({
       )
     ) {
       setError(
-        "Complete your agent's identity, soul, instructions, and model before creating it.",
+        onboarding
+          ? "Complete the Chief of Staff profile before finishing setup."
+          : "Complete your agent's identity, soul, instructions, and model before creating it.",
       );
       return;
     }
@@ -151,6 +176,7 @@ export function CreateAgentDialog({
           computerTarget,
           body,
           bot: agent.bot,
+          ...(onboarding ? { isChiefOfStaff: true } : {}),
         });
         const extras = useAvatarExtras.getState();
         extras.setAvatarUrl(agent.id, avatarUrl);
@@ -172,12 +198,17 @@ export function CreateAgentDialog({
           composioToolkits,
           computerTarget,
           body,
+          isChiefOfStaff: onboarding,
         });
         const extras = useAvatarExtras.getState();
         extras.setAvatarUrl(created.id, avatarUrl);
         extras.setExpression(created.id, expression);
-        setOpen(false);
-        reset();
+        if (onboarding) {
+          onClose?.();
+        } else {
+          setOpen(false);
+          reset();
+        }
       }
     } catch (reason) {
       setError(
@@ -216,12 +247,12 @@ export function CreateAgentDialog({
             <Button
               variant="ghost"
               size="icon"
-              className="h-5 w-5"
+              className="h-7 w-7 text-muted-foreground hover:text-foreground"
               aria-label="Create agent"
             />
           }
         >
-          <PlusIcon className="size-3" />
+          <PlusIcon className="size-4" />
         </DialogTrigger>
       )}
       <DialogContent
@@ -229,33 +260,40 @@ export function CreateAgentDialog({
         className="max-h-[90vh] overflow-y-auto sm:max-w-xl"
       >
         <DialogHeader>
-          <div className="mb-1 flex size-9 items-center justify-center rounded-xl bg-primary/12 text-primary">
+          <div className="mb-1 flex h-8 w-8 items-center justify-center border border-border text-brand">
             <SparklesIcon className="size-4" />
           </div>
           <DialogTitle>
-            {editing
-              ? `Edit ${agent.name}`
-              : onboarding
-                ? "Meet your first agent"
+            {onboarding
+              ? "Set up your Chief of Staff"
+              : editing
+                ? `Edit ${agent.name}`
                 : "Create an agent"}
           </DialogTitle>
           <DialogDescription>
-            {editing
-              ? "Update your agent's profile. Changes are saved with its profile."
-              : "Give your agent a purpose, a personality, and a soul. Everything you choose is saved with its profile."}
+            {onboarding
+              ? "Configure the bot that leads your other bots. You can change this later in Settings."
+              : editing
+                ? "Update your agent's profile. Changes are saved with its profile."
+                : "Give your agent a purpose, a personality, and a soul. Everything you choose is saved with its profile."}
           </DialogDescription>
         </DialogHeader>
         <AgentWizardProgress step={step} />
         <form className="grid gap-4" onSubmit={submit}>
           {step === 0 && (
             <div className="grid grid-cols-2 gap-2">
-              {AGENT_PRESETS.map((preset) => (
+              {(onboarding
+                ? AGENT_PRESETS.filter(
+                    (preset) => preset.id === "chief" || preset.id === "custom",
+                  )
+                : AGENT_PRESETS
+              ).map((preset) => (
                 <button
                   key={preset.id}
                   type="button"
                   aria-pressed={presetId === preset.id}
                   onClick={() => choosePreset(preset)}
-                  className={`rounded-xl p-3 text-left transition-colors ${presetId === preset.id ? "bg-primary/12 ring-1 ring-primary" : "bg-muted/60 hover:bg-muted"} ${preset.id === "custom" ? "col-span-2" : ""}`}
+                  className={`rounded-xl p-3 text-left transition-colors ${presetId === preset.id ? "bg-primary/12 ring-1 ring-primary" : "bg-muted/60 hover:bg-muted"} ${preset.id === "custom" && !onboarding ? "col-span-2" : ""}`}
                 >
                   <span className="block text-sm font-medium">
                     {preset.name}
@@ -326,7 +364,7 @@ export function CreateAgentDialog({
                 <div className="flex items-center gap-3">
                   <input
                     type="color"
-                    value={color}
+                    value={agentColorHex(color)}
                     onChange={(event) => setColor(event.target.value)}
                     aria-label="Choose any profile color"
                     className="h-9 w-12 cursor-pointer rounded-md border border-input bg-background p-1"
@@ -543,9 +581,11 @@ export function CreateAgentDialog({
                   ? "Saving…"
                   : "Creating…"
                 : step === AGENT_WIZARD_STEPS.length - 1
-                  ? editing
-                    ? "Save changes"
-                    : "Create agent"
+                  ? onboarding
+                    ? "Finish setup"
+                    : editing
+                      ? "Save changes"
+                      : "Create agent"
                   : "Continue"}
             </Button>
           </DialogFooter>

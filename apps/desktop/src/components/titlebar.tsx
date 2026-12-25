@@ -71,7 +71,7 @@ export function LegacyModelPicker() {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="flex h-9 w-44 items-center gap-2 rounded-full border border-border/60 bg-card/65 px-3 text-xs shadow-sm outline-none hover:bg-card focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+        className="flex h-8 w-44 items-center gap-2 border border-border bg-card px-2 font-mono text-xs outline-none hover:bg-muted focus-visible:border-brand"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -79,13 +79,13 @@ export function LegacyModelPicker() {
         <span className="min-w-0 flex-1 truncate text-left">
           {selectedModel}
         </span>
-        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <ChevronDownIcon className={`size-3.5 shrink-0 text-muted-foreground ${open ? "rotate-180" : ""}`} aria-hidden="true" />
       </button>
       {open && (
         <div
           role="dialog"
           aria-label="Select model"
-          className="absolute top-11 left-1/2 z-50 w-[380px] max-w-[calc(100vw-20rem)] -translate-x-1/2 rounded-2xl border border-sidebar-border bg-popover p-3 text-popover-foreground shadow-2xl"
+          className="absolute top-10 left-1/2 z-50 w-[380px] max-w-[calc(100vw-20rem)] -translate-x-1/2 border border-border bg-popover p-3 text-popover-foreground"
         >
           <p className="px-1 pt-2 pb-3 text-[11px] text-muted-foreground">
             Changes apply immediately to {activeAgent.name} in every
@@ -97,8 +97,8 @@ export function LegacyModelPicker() {
               Runtime for {activeAgent.name}
             </p>
           </div>
-          <label className="mb-3 flex h-9 items-center gap-2 rounded-lg border border-input bg-background px-3">
-            <SearchIcon className="size-4 text-muted-foreground" />
+          <label className="mb-3 flex h-8 items-center gap-2 border border-input bg-background px-2">
+            <SearchIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -121,7 +121,7 @@ export function LegacyModelPicker() {
               >
                 <span className="min-w-0 flex-1 truncate">{model}</span>
                 {model === selectedModel && (
-                  <CheckIcon className="size-4 text-primary" />
+                  <CheckIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
                 )}
               </button>
             ))}
@@ -182,7 +182,7 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="agent-title-pill flex h-9 w-44 min-w-0 items-center gap-2 rounded-full border border-border/60 bg-card/65 pr-2 pl-1.5 shadow-sm hover:bg-card"
+        className="agent-title-pill flex h-8 w-44 min-w-0 items-center gap-2 border-0 bg-transparent px-2 font-mono text-xs hover:bg-muted"
       >
         <AgentAvatar
           agentId={activeAgent.id}
@@ -194,18 +194,21 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
           {activeGroup?.name ?? activeAgent.name}
         </span>
         <span
-          className={`size-1.5 rounded-full ${online ? "bg-emerald-400" : "bg-amber-400"}`}
+          className="font-mono text-[10px] text-muted-foreground"
           aria-label={online ? "Gateway ready" : "Gateway connecting"}
-        />
+        >
+          {online ? "on" : ".."}
+        </span>
         <ChevronDownIcon
-          className={`size-3.5 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`}
+          aria-hidden="true"
+          className={`size-3.5 shrink-0 text-muted-foreground ${open ? "rotate-180" : ""}`}
         />
       </button>
       {open && threadModels && (
         <div
           role="dialog"
           aria-label="Assistant panel"
-          className="absolute top-11 left-1/2 z-50 w-[500px] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-sidebar-border bg-popover text-popover-foreground shadow-2xl"
+          className="absolute top-10 left-1/2 z-50 w-[500px] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden border border-border bg-popover text-popover-foreground"
         >
           <AssistantPanel tab={panelTab} onTabChange={setPanelTab} />
         </div>
@@ -262,24 +265,24 @@ export default function Titlebar({
   return (
     <>
       {!nativeFrame && window.desktopApi.platform !== "darwin" && (
-        <div className="liquid-titlebar drag fixed top-0 right-3 z-50 flex h-8 items-center justify-end bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
-          <div className="no-drag flex h-7 items-center gap-1 rounded-full px-1.5">
+        <div className="liquid-titlebar drag fixed top-0 right-0 z-50 flex h-8 items-center justify-end bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px)` }}>
+          <div className="no-drag flex h-7 items-center gap-1 px-1.5 font-mono text-xs">
             <button
-              className="flex size-6 items-center justify-center rounded-full hover:bg-muted"
+              className="flex h-6 w-6 items-center justify-center hover:bg-muted"
               aria-label="Minimize"
               onClick={() => window.desktopApi.windowControls.minimize()}
             >
               <MinusIcon className="size-4" />
             </button>
             <button
-              className="flex size-6 items-center justify-center rounded-full hover:bg-muted"
+              className="flex h-6 w-6 items-center justify-center hover:bg-muted"
               aria-label="Maximize or restore"
               onClick={() => window.desktopApi.windowControls.toggleMaximize()}
             >
               <SquareIcon className="size-3.5" />
             </button>
             <button
-              className="flex size-6 items-center justify-center rounded-full hover:bg-red-500 hover:text-white"
+              className="flex h-6 w-6 items-center justify-center hover:bg-red-500 hover:text-white"
               aria-label="Close"
               onClick={() => window.desktopApi.windowControls.close()}
             >
@@ -288,8 +291,8 @@ export default function Titlebar({
           </div>
         </div>
       )}
-      <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center rounded-t-2xl bg-card text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
-        <div className="no-drag flex h-full w-full items-center justify-center gap-2 rounded-2xl p-1">
+      <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center bg-card text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
+        <div className="no-drag flex h-full w-full items-center justify-center gap-2 p-1">
         <AgentThreadPicker online={online} />
         </div>
       </header>

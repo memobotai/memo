@@ -37,6 +37,7 @@ type ChatRequest = {
     computerTarget: "host" | "local_vm" | "vps";
     allowedTools?: readonly string[];
     permissionMode: "full_access" | "approve_for_me" | "always_ask";
+    thinkingMode?: "off" | "low" | "medium" | "high";
     allowedComposioTools: readonly string[];
     allowedMcpServers: readonly string[];
   };
@@ -187,6 +188,15 @@ const NODE_RUNTIME_PACKAGES: Readonly<Record<string, string>> = {
   opencode: "opencode-ai",
   pi: "@mariozechner/pi-coding-agent",
   devin: "devin",
+  copilot: "@github/copilot",
+  cline: "cline",
+  qwen: "@qwen-code/qwen-code",
+  "command-code": "command-code",
+  qoder: "@qoder-ai/qodercli",
+  omp: "@oh-my-pi/pi-coding-agent",
+  "minimax-code": "@minimax-ai/code",
+  gemini: "@google/gemini-cli",
+  deepseek: "@deepseek-ai/dsh",
 };
 
 function gatewayHeaders(extra: Record<string, string> = {}) {
@@ -215,6 +225,45 @@ async function agentBackends(
   return payload.data as AgentBackendPayload[];
 }
 
+function waitForSpawn(child: ReturnType<typeof spawn>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onError = (error: Error) => {
+      child.off("spawn", onSpawn);
+      reject(error);
+    };
+    const onSpawn = () => {
+      child.off("error", onError);
+      child.unref();
+      resolve();
+    };
+    child.once("error", onError);
+    child.once("spawn", onSpawn);
+  });
+}
+
+function terminalArgsFor(terminal: string, command: string): string[] {
+  const name = path.basename(terminal);
+  const shell = `${command}; exec sh`;
+  if (
+    name === "xdg-terminal-exec" ||
+    name === "gnome-terminal" ||
+    name === "kgx" ||
+    name === "ptyxis"
+  ) {
+    return ["--", "sh", "-lc", shell];
+  }
+  if (name === "foot" || name === "kitty") {
+    return ["sh", "-lc", shell];
+  }
+  if (name === "xfce4-terminal" || name === "mate-terminal") {
+    return ["-x", "sh", "-lc", shell];
+  }
+  if (name === "wezterm") {
+    return ["start", "--", "sh", "-lc", shell];
+  }
+  return ["-e", "sh", "-lc", shell];
+}
+
 async function launchTerminalCommand(command: string) {
   if (process.platform === "darwin") {
     const script = `on run argv
@@ -231,22 +280,58 @@ end run`;
     });
     return;
   }
-  const child =
-    process.platform === "win32"
-      ? spawn("cmd.exe", ["/d", "/k", command], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: false,
-        })
-      : spawn(
-          "x-terminal-emulator",
-          ["-e", "sh", "-lc", `${command}; exec sh`],
-          {
-            detached: true,
-            stdio: "ignore",
-          },
-        );
-  child.unref();
+  if (process.platform === "win32") {
+    const child = spawn("cmd.exe", ["/d", "/k", command], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+    await waitForSpawn(child);
+    return;
+  }
+  const terminals = new Set<string>();
+  const preferred = process.env.TERMINAL?.trim();
+  if (preferred) terminals.add(preferred);
+  for (const candidate of [
+    "xdg-terminal-exec",
+    "x-terminal-emulator",
+    "foot",
+    "gnome-terminal",
+    "konsole",
+    "xfce4-terminal",
+    "kitty",
+    "alacritty",
+    "wezterm",
+    "kgx",
+    "ptyxis",
+    "xterm",
+    "lxterminal",
+    "mate-terminal",
+  ]) {
+    terminals.add(candidate);
+  }
+  for (const terminal of terminals) {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(terminal, terminalArgsFor(terminal, command), {
+        detached: true,
+        stdio: "ignore",
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    try {
+      await waitForSpawn(child);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+  }
+  throw new Error(
+    "Could not open a terminal. No supported terminal app was found. Install foot, xdg-terminal-exec, GNOME Terminal, or xterm, then try again.",
+  );
 }
 
 function uninstallCommand(backend: AgentBackendPayload): string | null {
@@ -551,6 +636,8 @@ function isChatRequest(value: unknown): value is ChatRequest {
     ["full_access", "approve_for_me", "always_ask"].includes(
       request.agent.permissionMode,
     ) &&
+    (request.agent.thinkingMode === undefined ||
+      ["off", "low", "medium", "high"].includes(request.agent.thinkingMode)) &&
     Array.isArray(request.agent.allowedComposioTools) &&
     request.agent.allowedComposioTools.every(
       (tool) => typeof tool === "string",
@@ -682,11 +769,22 @@ export function registerChatApi() {
       codex: "login",
       claude: "auth login",
       antigravity: "login",
-      opencode: "auth login",
       hermes: "portal",
       cursor: "login",
       "grok-build": "login",
       devin: "auth login",
+      copilot: "login",
+      cline: "auth",
+      qwen: "",
+      kimi: "login",
+      droid: "",
+      "command-code": "login",
+      kiro: "login",
+      qoder: "login",
+      omp: "login",
+      "minimax-code": "login",
+      "mistral-vibe": "--setup",
+      gemini: "",
     };
     if (typeof backendId !== "string" || !(backendId in loginCommands)) {
       throw new Error("This runtime has no sign-in action.");
@@ -697,11 +795,15 @@ export function registerChatApi() {
     if (!backend?.resolved_executable) {
       throw new Error(`Install ${backend?.label ?? backendId} before signing in.`);
     }
-    const loginCommand = loginCommands[backendId]!;
-    await launchTerminalCommand(
+    const loginCommand = loginCommands[backendId]!.trim();
+    const quotedExecutable =
       process.platform === "win32"
-        ? `"${backend.resolved_executable}" ${loginCommand}`
-        : `'${backend.resolved_executable.replaceAll("'", `'\\''`)}' ${loginCommand}`,
+        ? `"${backend.resolved_executable}"`
+        : `'${backend.resolved_executable.replaceAll("'", `'\\''`)}'`;
+    await launchTerminalCommand(
+      loginCommand
+        ? `${quotedExecutable} ${loginCommand}`
+        : quotedExecutable,
     );
     return { launched: true };
   });

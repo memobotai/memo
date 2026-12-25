@@ -9,6 +9,9 @@
   }
   body {
     @apply m-0 overflow-hidden bg-sidebar text-foreground;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-variant-ligatures: none;
     letter-spacing: var(--tracking-normal);
     font-synthesis: none;
     text-rendering: optimizeLegibility;

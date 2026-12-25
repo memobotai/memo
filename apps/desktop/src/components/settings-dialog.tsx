@@ -3,8 +3,8 @@ import {
   AppWindowIcon,
   BotIcon,
   CloudIcon,
-  PackageIcon,
   KeyRoundIcon,
+  PackageIcon,
   QrCodeIcon,
   RefreshCwIcon,
   SettingsIcon,
@@ -31,7 +31,7 @@ import {
 export function SettingsDialog({
   label = "Settings",
   initialSection = "general",
-  icon = "settings",
+  icon,
   open,
   onOpenChange,
   hideTrigger = false,
@@ -65,17 +65,18 @@ export function SettingsDialog({
         render={
           <Button
             variant="ghost"
-            className="h-9 w-full justify-start gap-2.5 px-2.5"
+            className="h-8 w-full justify-start gap-2 px-2 font-mono text-xs"
             aria-label="Open settings"
           />
         }
       >
-        <TriggerIcon className="size-4" /> {label}
+        <TriggerIcon className="size-4" />
+        {label}
       </DialogTrigger>
       )}
       <DialogContent className="h-[680px] max-h-[88vh] gap-0 overflow-hidden p-0 sm:max-w-4xl">
         <div className="grid h-full min-h-0 grid-cols-[190px_1fr]">
-          <aside className="min-h-0 overflow-y-auto border-r border-border/60 bg-muted/20 p-3 pt-12">
+          <aside className="min-h-0 overflow-y-auto border-r border-border/60 p-3 pt-12">
             <nav className="grid gap-1" aria-label="Settings sections">
               {sections.map((item) => {
                 const Icon = item.icon;
@@ -84,10 +85,10 @@ export function SettingsDialog({
                     key={item.id}
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`flex h-10 items-center gap-2.5 rounded-lg px-3 text-sm ${section === item.id ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+                    className={`flex h-9 items-center gap-2 border-l-2 px-2 font-mono text-xs ${section === item.id ? "border-brand bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
-                    <Icon className="size-4" />
-                    {item.label}
+                    <Icon className="size-4 shrink-0" />
+                    {item.label.toLowerCase()}
                   </button>
                 );
               })}

@@ -73,6 +73,14 @@ def request_body(body: dict[str, Any]) -> dict[str, Any]:
     for key in ("temperature", "top_p"):
         if key in body:
             result[key] = body[key]
+    effort = body.get("reasoning_effort")
+    budgets = {"low": 1024, "medium": 4096, "high": 8192}
+    if effort in budgets:
+        budget = budgets[effort]
+        result["max_tokens"] = max(result["max_tokens"], budget + 4096)
+        result["thinking"] = {"type": "enabled", "budget_tokens": budget}
+        result.pop("temperature", None)
+        result.pop("top_p", None)
     if body.get("tools"):
         result["tools"] = [
             {

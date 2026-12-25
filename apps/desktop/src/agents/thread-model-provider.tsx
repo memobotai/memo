@@ -15,10 +15,15 @@ export type PermissionMode =
   | "approve_for_me"
   | "always_ask";
 
+export type ThinkingMode = "off" | "low" | "medium" | "high";
+
+export const DEFAULT_THINKING_MODE: ThinkingMode = "off";
+
 export type ThreadModelSelection = Readonly<{
   cli: CLIBackendId;
   model: string;
   permissionMode?: PermissionMode;
+  thinkingMode?: ThinkingMode;
 }>;
 
 function loadSelections(): Record<string, ThreadModelSelection> {
@@ -41,6 +46,13 @@ function loadSelections(): Record<string, ThreadModelSelection> {
               selection.permissionMode === "full_access" ||
               selection.permissionMode === "approve_for_me" ||
               selection.permissionMode === "always_ask"
+            ) &&
+            (
+              selection.thinkingMode === undefined ||
+              selection.thinkingMode === "off" ||
+              selection.thinkingMode === "low" ||
+              selection.thinkingMode === "medium" ||
+              selection.thinkingMode === "high"
             )
           );
         },

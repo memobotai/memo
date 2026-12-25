@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("desktopApi", {
         composioToolkits: readonly string[];
         allowedTools?: readonly string[];
         permissionMode: "full_access" | "approve_for_me" | "always_ask";
+        thinkingMode?: "off" | "low" | "medium" | "high";
         allowedComposioTools: readonly string[];
         allowedMcpServers: readonly string[];
       };

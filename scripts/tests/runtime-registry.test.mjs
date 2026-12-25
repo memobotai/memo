@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 const frontend = readFileSync("apps/desktop/src/agents/cli-options.ts", "utf8");
@@ -16,6 +16,19 @@ const expected = [
   "hermes",
   "pi",
   "devin",
+  "copilot",
+  "cline",
+  "qwen",
+  "kimi",
+  "droid",
+  "command-code",
+  "kiro",
+  "qoder",
+  "omp",
+  "minimax-code",
+  "mistral-vibe",
+  "gemini",
+  "deepseek",
 ];
 
 test("frontend and gateway expose every supported agent runtime", () => {
@@ -29,6 +42,16 @@ test("frontend and gateway expose every supported agent runtime", () => {
       gateway,
       new RegExp(`CLIBackend\\(\\s*["']${id}["']`),
       `${id} missing in gateway`,
+    );
+    const iconPath = `apps/desktop/public/runtime-icons/${id}.svg`;
+    assert.ok(existsSync(iconPath), `${id} icon missing`);
+    const icon = readFileSync(iconPath, "utf8");
+    assert.match(icon, /<svg\b/, `${id} icon is not SVG`);
+    assert.match(icon, /viewBox=/i, `${id} icon lacks a viewBox`);
+    assert.doesNotMatch(
+      icon,
+      /<script|javascript:|href\s*=\s*["']https?:/i,
+      `${id} icon has unsafe or external content`,
     );
   }
 });

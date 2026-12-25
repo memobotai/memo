@@ -9,10 +9,10 @@ export function AssistantPage() {
   return (
     <TooltipProvider>
       <div
-        className="flex h-full min-h-0 flex-col bg-background pt-[3.75rem]"
+        className="flex h-full min-h-0 flex-col bg-card pt-[3.75rem]"
         style={{ "--memo-thread-max-width": availableWidth } as React.CSSProperties}
       >
-        <div className="mx-3 mb-3 min-h-0 flex-1 overflow-hidden rounded-lg bg-card">
+        <div className="min-h-0 flex-1 overflow-hidden">
           <Thread />
         </div>
       </div>

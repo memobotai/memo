@@ -34,7 +34,7 @@ export function BotSettingsDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="h-[680px] max-h-[88vh] gap-0 overflow-hidden p-0 sm:max-w-2xl">
         <div className="grid h-full min-h-0 grid-cols-[200px_1fr]">
-          <aside className="border-r border-border/60 bg-muted/20 p-3 pt-12">
+          <aside className="border-r border-border/60 p-3 pt-12">
             <div className="grid gap-1">
               <div className="px-3 py-2 text-sm font-medium text-foreground">
                 {targetAgent.name}

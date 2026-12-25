@@ -7,48 +7,47 @@
 }
 
 @layer components {
-  .liquid-panel { background: var(--sidebar); box-shadow: none; }
-  .liquid-titlebar { background: var(--card); box-shadow: none; }
-  .liquid-dialog { background: var(--popover); box-shadow: var(--shadow-2xl); }
-  [data-slot="aui_composer-shell"] { background: var(--card); box-shadow: none; }
+  .liquid-panel {
+    background: var(--sidebar);
+    box-shadow: none;
+  }
 
-  [data-slot="aui_assistant-message-content"],
-  .aui-user-message-content,
-  .agent-title-pill,
-  [data-slot="aui_thread-list-item"] {
-    border-radius: var(--radius);
+  .liquid-titlebar {
+    background: var(--card);
+    box-shadow: none;
+  }
+
+  .liquid-dialog {
+    background: var(--popover);
+    border: 1px solid var(--border);
+    box-shadow: none;
+  }
+
+  [data-slot="aui_composer-shell"] {
+    background: var(--card);
+    box-shadow: none;
   }
 
   [data-slot="sidebar-group-label"] {
-    font-family: var(--font-sans);
-    letter-spacing: normal;
+    font-family: var(--font-mono);
+    letter-spacing: 0;
     text-transform: none;
   }
 
   [data-slot="dialog-title"] {
-    font-family: var(--font-display);
-    font-weight: 500;
-    letter-spacing: -0.01em;
+    font-family: var(--font-mono);
+    font-weight: 600;
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   [data-slot="sidebar-menu-button"]:hover {
-    background: color-mix(
-      in oklab,
-      var(--sidebar-accent) 92%,
-      var(--primary) 5%
-    );
-    box-shadow: inset 0 1px 0 color-mix(in oklab, white 10%, transparent);
+    background: var(--sidebar-accent);
   }
 
   [data-slot="sidebar-menu-button"][data-active] {
-    background: color-mix(
-      in oklab,
-      var(--sidebar-accent) 88%,
-      var(--brand) 9%
-    );
-    box-shadow:
-      inset 2px 0 0 var(--brand),
-      inset 0 1px 0 color-mix(in oklab, white 10%, transparent);
+    background: var(--sidebar-accent);
+    color: var(--sidebar-accent-foreground);
   }
 
   [data-slot="aui_thread-list-item"][data-active] {
@@ -57,18 +56,20 @@
   }
 
   [data-slot="aui_thread-list-group-label"] {
-    font-size: 0.75rem;
+    font-size: 0.68rem;
     font-weight: 500;
-  }
-
-  [data-slot="aui_composer-shell"] {
-    box-shadow: var(--memo-composer-elevation);
+    letter-spacing: 0;
+    text-transform: none;
   }
 
   [data-slot="aui_composer-shell"]:focus-within {
-    box-shadow:
-      0 0 0 1px color-mix(in oklab, var(--brand) 45%, transparent),
-      var(--shadow-lg);
+    border-color: var(--brand);
+    box-shadow: none;
+  }
+
+  [data-slot="aui_thread-viewport-footer"] {
+    border-top: 0;
+    background: transparent;
   }
 
   .aui-composer-send {
@@ -88,80 +89,63 @@
     text-decoration-thickness: 1px;
   }
 
-  .memo-starter {
-    transition:
-      color 160ms ease,
-      background-color 160ms ease,
-      border-color 160ms ease,
-      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .memo-starter:hover {
-    border-color: color-mix(in oklab, var(--brand) 45%, var(--border));
-    transform: translateY(-1px);
-  }
-
-  .memo-welcome {
-    animation: memo-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  }
-
-  .memo-starters .memo-starter {
-    animation: memo-rise 480ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  }
-
-  .memo-starters .memo-starter:nth-child(2) {
-    animation-delay: 40ms;
-  }
-
-  .memo-starters .memo-starter:nth-child(3) {
-    animation-delay: 80ms;
-  }
-
-  .memo-starters .memo-starter:nth-child(4) {
-    animation-delay: 120ms;
-  }
-
-  .memo-starters .memo-starter:nth-child(n + 5) {
-    animation-delay: 160ms;
-  }
-
-  @keyframes memo-rise {
-    from {
-      opacity: 0;
-      transform: translateY(6px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
-
-  .aui-thread-welcome-suggestion {
-    min-height: 2.5rem;
-    border-radius: var(--radius);
+  .memo-welcome h1 {
+    font-family: var(--font-display);
+    letter-spacing: -0.02em;
   }
 
   .memo-starter,
-  [data-slot="aui_composer-shell"],
-  .agent-title-pill {
-    border-radius: var(--radius);
+  .aui-thread-welcome-suggestion {
+    border-radius: 0;
+    transition: none;
   }
 
-  [data-slot="aui_user-message-root"] > div:first-child {
-    border-radius: var(--radius);
+  .memo-starter:hover {
+    border-color: var(--brand);
+    transform: none;
+  }
+
+  .aui-thread-welcome-suggestion {
+    min-height: 2rem;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+  }
+
+  .memo-thread-viewport {
+    background-color: var(--card);
+  }
+
+  .aui-md {
+    font-size: 0.86rem;
+    line-height: 1.65;
+  }
+
+  .aui-md pre,
+  .aui-md code {
+    font-family: var(--font-mono);
+  }
+
+  .aui-typing-dots {
+    font-family: var(--font-mono);
+    color: var(--muted-foreground);
+  }
+
+  .shimmer {
+    display: none !important;
   }
 
   .chat-scrollbar {
     --chat-scrollbar-track: var(--background);
     --chat-scrollbar-thumb: color-mix(
       in oklab,
-      var(--muted-foreground) 45%,
+      var(--muted-foreground) 35%,
       transparent
     );
   }
 
   .chat-scrollbar::-webkit-scrollbar {
-    width: 8px;
+    width: 6px;
+    height: 6px;
   }
 
   .chat-scrollbar::-webkit-scrollbar-track {
@@ -172,7 +156,7 @@
     min-height: 44px;
     background: var(--chat-scrollbar-thumb);
     background-clip: content-box;
-    border: 3px solid transparent;
+    border: 2px solid transparent;
   }
 
   .chat-scrollbar::-webkit-scrollbar-thumb:hover {
@@ -189,98 +173,27 @@
   .chat-scrollbar::-webkit-scrollbar-corner {
     display: none;
   }
-
-  /* iMessage-style bubble tails: a bubble-colored tab masked by a
-     page-colored rounded bite, leaving a curved horn at the bottom corner. */
-  .aui-user-message-content::before,
-  .aui-user-message-content::after,
-  [data-slot="aui_assistant-message-content"]::before,
-  [data-slot="aui_assistant-message-content"]::after {
-    content: "";
-    position: absolute;
-    bottom: 0;
-    pointer-events: none;
-  }
-
-  .aui-user-message-content::before {
-    left: calc(100% - 4px);
-    width: 24px;
-    height: 22px;
-    background: var(--user-bubble);
-    border-bottom-left-radius: 15px;
-  }
-
-  .aui-user-message-content::after {
-    left: 100%;
-    width: 30px;
-    height: 22px;
-    background: var(--background);
-    border-bottom-left-radius: 14px;
-  }
-
-  [data-slot="aui_assistant-message-content"]::before {
-    right: calc(100% - 4px);
-    left: auto;
-    width: 24px;
-    height: 22px;
-    background: var(--assistant-bubble);
-    border-bottom-right-radius: 15px;
-  }
-
-  [data-slot="aui_assistant-message-content"]::after {
-    right: 100%;
-    left: auto;
-    width: 30px;
-    height: 22px;
-    background: var(--background);
-    border-bottom-right-radius: 14px;
-  }
-
-  /* iMessage groups consecutive messages: only the last bubble in a run
-     keeps its tail. */
-  [data-role="user"]:has(+ [data-role="user"]) .aui-user-message-content::before,
-  [data-role="user"]:has(+ [data-role="user"]) .aui-user-message-content::after,
-  [data-role="assistant"]:has(+ [data-role="assistant"])
-    [data-slot="aui_assistant-message-content"]::before,
-  [data-role="assistant"]:has(+ [data-role="assistant"])
-    [data-slot="aui_assistant-message-content"]::after {
-    display: none;
-  }
-
-  /* Chat transcript sits on the card surface. */
-  .memo-thread-viewport {
-    background-color: var(--card);
-  }
-
-  /* iMessage typing indicator: three soft dots. */
-  .aui-typing-dots i {
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--muted-foreground);
-    opacity: 0.45;
-    animation: memo-typing-bounce 1.2s ease-in-out infinite;
-  }
-
-  .aui-typing-dots i:nth-child(2) {
-    animation-delay: 0.15s;
-  }
-
-  .aui-typing-dots i:nth-child(3) {
-    animation-delay: 0.3s;
-  }
-
-  @keyframes memo-typing-bounce {
-    0%,
-    60%,
-    100% {
-      transform: translateY(0);
-      opacity: 0.45;
-    }
-    30% {
-      transform: translateY(-4px);
-      opacity: 1;
-    }
-  }
 }
 
+/* Minimal ASCII shell: square corners, flat surfaces, and instant controls
+   across the app, including dialogs portaled outside #root. */
+:root {
+  --radius: 0rem;
+}
+
+body * {
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-image: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+}
+
+body *:not(.animate-spin) {
+  animation: none !important;
+}
+
+body :focus-visible {
+  outline: 1px solid var(--brand);
+  outline-offset: 1px;
+}

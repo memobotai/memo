@@ -222,8 +222,13 @@ def create_app(
         interactive_permissions: bool = False,
     ):
         route = router.route(payload)
+        agent = payload.get("memo_agent")
 
         routed_payload = dict(payload)
+        if isinstance(agent, dict):
+            thinking_mode = agent.get("thinkingMode")
+            if thinking_mode in {"low", "medium", "high"} and "reasoning" not in routed_payload:
+                routed_payload["reasoning"] = {"effort": thinking_mode}
         if route.reasoning_effort and "reasoning" not in routed_payload:
             routed_payload["reasoning"] = {"effort": route.reasoning_effort}
 
@@ -235,7 +240,6 @@ def create_app(
             sdk_model_for_backend,
         )
 
-        agent = payload.get("memo_agent")
         primary_model = route.model
         cli_backend: str | None = None
         cli_model: str | None = None

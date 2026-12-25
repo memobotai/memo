@@ -6,10 +6,21 @@ import {
   KeyRoundIcon,
   RefreshCwIcon,
   SearchIcon,
+  XIcon,
 } from "lucide-react";
 import { useAgents } from "@/agents/agent-provider";
-import { CLI_OPTIONS, modelOptions, type CLIBackendId } from "@/agents/cli-options";
-import { modelProviderRuntime, RuntimeIcon } from "@/agents/runtime-icon";
+import {
+  CLI_OPTIONS,
+  CLI_RUNNER_IDS,
+  modelOptions,
+  SIGN_IN_IDS,
+  type CLIBackendId,
+} from "@/agents/cli-options";
+import {
+  modelProviderRuntime,
+  RuntimeIcon,
+  runtimeAccent,
+} from "@/agents/runtime-icon";
 import {
   refreshAgentBackends,
   useAgentBackends,
@@ -19,17 +30,9 @@ import {
   threadModelKey,
   useThreadModels,
 } from "@/agents/thread-model-provider";
+import { cn } from "@/lib/utils";
 
 const COMPACT_MODEL_COUNT = 6;
-
-// Mirrors the gateway's RUNNER_BACKENDS: these CLIs consume their own model
-// ids, so the shared provider catalog does not apply to them.
-const CLI_RUNNER_IDS = new Set<CLIBackendId>([
-  "opencode",
-  "hermes",
-  "cursor",
-  "devin",
-]);
 
 const AUTH_STATUS_LABEL: Record<string, string> = {
   ready: "Signed in",
@@ -37,20 +40,6 @@ const AUTH_STATUS_LABEL: Record<string, string> = {
   missing: "Sign-in required",
   invalid: "Sign-in invalid",
 };
-
-// Backends whose sign-in runs through their own CLI, launched in a terminal
-// by the desktop shell (`codex login`, `claude auth login`, `agy login`,
-// `opencode auth login`, `hermes portal`, `cursor-agent login`, `grok login`).
-const SIGN_IN_BACKENDS = new Set<CLIBackendId>([
-  "codex",
-  "claude",
-  "antigravity",
-  "opencode",
-  "hermes",
-  "cursor",
-  "grok-build",
-  "devin",
-]);
 
 // Label for a backend that works without its CLI binary, through the
 // gateway's SDK/provider path or a local model server.
@@ -193,7 +182,7 @@ export function RuntimeModelPicker({
   const usable = railBackend?.usable ?? (installed || sdkReady);
   const needsSignIn = Boolean(
     railBackend &&
-      SIGN_IN_BACKENDS.has(rail) &&
+      SIGN_IN_IDS.has(rail) &&
       railBackend.installed &&
       authStatus !== undefined &&
       authStatus !== "ready" &&
@@ -213,12 +202,15 @@ export function RuntimeModelPicker({
   } else if (!usable) {
     statusLabel = "Not installed";
     statusWarn = true;
+  } else if (rail === "deepseek" && authStatus === "missing") {
+    statusLabel = "API key required";
+    statusWarn = true;
   } else if (authStatus !== undefined && authStatus !== "unknown" && authStatus !== "ready") {
     statusLabel = authLabel ?? authStatus;
     statusWarn = true;
   } else if (!installed && sdkReady) {
     statusLabel = SDK_STATUS_LABEL[rail] ?? "Ready";
-  } else if (SIGN_IN_BACKENDS.has(rail) && authStatus === "ready") {
+  } else if (SIGN_IN_IDS.has(rail) && authStatus === "ready") {
     statusLabel = "Signed in";
   } else {
     statusLabel = "Installed";
@@ -237,11 +229,22 @@ export function RuntimeModelPicker({
 
   return (
     <div className={className}>
-      <div className="flex w-14 shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-border/60 bg-muted/20 py-2">
+      <div
+        role="group"
+        aria-label="Runtimes"
+        className="grid w-[7.25rem] shrink-0 grid-cols-3 content-start gap-1 overflow-y-auto border-r border-border/60 bg-muted/15 p-2 [scrollbar-width:thin]"
+      >
         {CLI_OPTIONS.map((option) => {
           const backend = backendById.get(option.id);
           const usable = backend?.usable ?? backend?.installed ?? false;
           const active = rail === option.id;
+          const accent = runtimeAccent(option.id);
+          const authNeeded = Boolean(
+            backend?.installed &&
+              SIGN_IN_IDS.has(option.id) &&
+              backend.auth_status !== "ready" &&
+              backend.auth_status !== "unknown",
+          );
           return (
             <button
               key={option.id}
@@ -251,28 +254,48 @@ export function RuntimeModelPicker({
                 setSearch("");
                 setShowAll(false);
               }}
-              title={`${option.label}${usable ? "" : " (not installed)"}`}
+              title={`${option.label} · ${option.provider}${
+                usable ? "" : " (not installed)"
+              }${authNeeded ? " · sign-in needed" : ""}`}
               aria-label={`Models for ${option.label}`}
               aria-pressed={active}
-              className={`flex size-10 items-center justify-center rounded-xl transition-colors ${
+              style={
                 active
-                  ? "bg-accent text-accent-foreground ring-1 ring-primary/40"
-                  : "hover:bg-muted"
-              } ${usable ? "" : "opacity-40"}`}
+                  ? {
+                      backgroundColor: `color-mix(in srgb, ${accent} 22%, var(--card))`,
+                    }
+                  : undefined
+              }
+              className={cn(
+                "relative flex size-8 items-center justify-center border border-transparent outline-none focus-visible:border-brand",
+                active ? "border-brand" : "hover:border-border hover:bg-muted/80",
+                usable ? "" : "opacity-40 hover:opacity-75",
+              )}
             >
-              <RuntimeIcon runtime={option.id} className="size-7 rounded-lg p-1" />
+              <RuntimeIcon
+                runtime={option.id}
+                className="size-7 rounded-[0.55rem] p-1"
+              />
+              {authNeeded && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-0 top-0 size-1.5 rounded-full bg-amber-500 ring-2 ring-background"
+                />
+              )}
             </button>
           );
         })}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center justify-between gap-2 px-3.5 pb-2 pt-3">
+      <div className="flex min-w-0 flex-1 flex-col bg-card/30">
+        <div className="flex items-center justify-between gap-2 px-3.5 pb-2.5 pt-3">
           <div className="min-w-0">
-            <div className="truncate text-sm font-semibold leading-5 text-foreground">
+            <div className="truncate text-[15px] font-semibold leading-5 tracking-[-0.01em] text-foreground">
               {railOption?.label ?? rail}
             </div>
-            <div className="truncate text-[11px] leading-4 text-muted-foreground">
-              {railBackend?.install_command ?? "Not detected"}
+            <div className="mt-0.5 truncate text-[11px] leading-4 text-muted-foreground">
+              {railBackend?.installed
+                ? (railOption?.provider ?? railBackend.install_command)
+                : (railBackend?.install_command ?? "Not detected")}
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -280,18 +303,19 @@ export function RuntimeModelPicker({
               <button
                 type="button"
                 onClick={() => void signIn()}
-                className="flex h-7 items-center gap-1.5 rounded-full bg-primary/10 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+                className="flex h-7 items-center gap-1.5 rounded-full bg-brand/10 px-2.5 text-[11px] font-medium text-brand ring-1 ring-brand/20 transition-colors hover:bg-brand/15"
               >
                 <KeyRoundIcon className="size-3" />
                 Sign in
               </button>
             )}
             <span
-              className={`flex h-5 items-center rounded-full px-2 text-[11px] font-medium leading-4 ${
+              className={cn(
+                "flex h-5 items-center rounded-full px-2 text-[11px] font-medium leading-4 ring-1",
                 statusWarn
-                  ? "bg-amber-500/10 text-amber-600 dark:text-amber-400"
-                  : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-              }`}
+                  ? "bg-amber-500/10 text-amber-700 ring-amber-500/15 dark:text-amber-300"
+                  : "bg-emerald-500/10 text-emerald-700 ring-emerald-500/15 dark:text-emerald-300",
+              )}
             >
               {statusLabel}
             </span>
@@ -301,7 +325,7 @@ export function RuntimeModelPicker({
               disabled={refreshing || loadingRuntimes}
               aria-label="Refresh runtimes"
               title="Refresh runtimes and models"
-              className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground disabled:cursor-wait disabled:opacity-60"
+              className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-wait disabled:opacity-60"
             >
               <RefreshCwIcon
                 className={`size-3.5 ${refreshing ? "animate-spin" : ""}`}
@@ -309,9 +333,12 @@ export function RuntimeModelPicker({
             </button>
           </div>
         </div>
-        <div className="px-3.5 pb-2">
-          <label className="flex h-9 items-center gap-2 rounded-lg border border-input bg-background px-3">
-            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+        <div className="px-3.5 pb-2.5">
+          <label className="relative flex h-9 items-center">
+            <SearchIcon
+              className="pointer-events-none absolute left-2 size-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <input
               value={search}
               onChange={(event) => {
@@ -319,12 +346,22 @@ export function RuntimeModelPicker({
                 setShowAll(true);
               }}
               placeholder="Search models"
-              className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+              className="h-full w-full border border-border bg-background pr-7 pl-7 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground focus:border-brand"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                aria-label="Clear model search"
+                className="absolute right-2 flex size-5 items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <XIcon className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
           </label>
         </div>
         {usageLimits.length > 0 && (
-          <div className="mx-3.5 mb-2 shrink-0 rounded-lg border border-border/60 px-2.5 py-2">
+          <div className="mx-3.5 mb-2 shrink-0 rounded-xl border border-border/60 bg-background/40 px-2.5 py-2">
             <div className="mb-1 flex items-baseline justify-between gap-2">
               <span className="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
                 Usage{railBackend?.usage?.plan ? ` · ${railBackend.usage.plan}` : ""}
@@ -389,31 +426,42 @@ export function RuntimeModelPicker({
           </div>
         )}
         <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1.5 pb-1.5">
-          <div className="px-2 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
+          <div className="px-2 pt-1 pb-1.5 text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
             {search.trim()
               ? `Results · ${models.length}`
               : showAll
                 ? `All models · ${models.length}`
                 : "Suggested"}
           </div>
-          {shownModels.map((model) => (
-            <button
-              key={model}
-              type="button"
-              disabled={updating}
-              onClick={() => void pick(model)}
-              className="flex items-center rounded-lg px-2.5 py-2 text-left text-sm text-foreground hover:bg-muted disabled:opacity-60"
-            >
-              <RuntimeIcon
-                runtime={modelProviderRuntime(model, rail)}
-                className="mr-2 size-6 rounded-md p-1"
-              />
-              <span className="min-w-0 flex-1 truncate">{model}</span>
-              {rail === selectedRuntime && model === selectedModel && (
-                <CheckIcon className="size-4 shrink-0 text-primary" />
-              )}
-            </button>
-          ))}
+          {shownModels.map((model) => {
+            const selected =
+              rail === selectedRuntime && model === selectedModel;
+            return (
+              <button
+                key={model}
+                type="button"
+                disabled={updating}
+                onClick={() => void pick(model)}
+                className={cn(
+                  "flex items-center rounded-xl px-2.5 py-2 text-left text-[13px] text-foreground outline-none transition-colors disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-brand/30",
+                  selected
+                    ? "bg-brand/10 ring-1 ring-brand/15"
+                    : "hover:bg-muted/70",
+                )}
+              >
+                <RuntimeIcon
+                  runtime={modelProviderRuntime(model, rail)}
+                  className="mr-2 size-6 rounded-[0.45rem] p-1"
+                />
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {model === "default" ? "CLI default" : model}
+                </span>
+                {selected && (
+                  <CheckIcon className="size-4 shrink-0 text-brand" aria-hidden="true" />
+                )}
+              </button>
+            );
+          })}
           {models.length === 0 && (
             <p className="px-2 py-5 text-center text-xs text-muted-foreground">
               No matching models
@@ -423,20 +471,20 @@ export function RuntimeModelPicker({
             <button
               type="button"
               onClick={() => setShowAll((value) => !value)}
-              className="mt-0.5 flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="mt-0.5 flex items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
             >
               <span className="truncate">
                 {showAll ? "Show suggested" : `Show all ${models.length} models`}
               </span>
               {showAll ? (
-                <ChevronUpIcon className="size-4 shrink-0" />
+                <ChevronUpIcon className="size-4 shrink-0" aria-hidden="true" />
               ) : (
-                <ChevronDownIcon className="size-4 shrink-0" />
+                <ChevronDownIcon className="size-4 shrink-0" aria-hidden="true" />
               )}
             </button>
           )}
         </div>
-        <div className="border-t border-border/60 px-3.5 py-2">
+        <div className="border-t border-border/60 bg-muted/10 px-3.5 py-2">
           <p className="text-[11px] leading-4 text-muted-foreground">
             {!usable && !loadingRuntimes
               ? `Install ${railOption?.label ?? rail} to use it — see its install command above.`
@@ -471,6 +519,7 @@ export function ModelSidebarContent() {
       cli: next.cli,
       model: next.model,
       permissionMode: saved?.permissionMode,
+      thinkingMode: saved?.thinkingMode,
     });
   };
 

@@ -46,6 +46,9 @@ test("mascots draw a face and accept a shape color", () => {
 });
 
 test("deleting an agent requires confirmation", () => {
-  assert.match(sidebar, /window\.confirm/);
-  assert.match(sidebar, /Are you sure you want to delete/);
+  assert.match(sidebar, /ConfirmDialog/);
+  assert.match(sidebar, /This cannot be undone/);
+  assert.match(sidebar, /Delete/);
+  assert.doesNotMatch(sidebar, /window\.confirm/);
+  assert.doesNotMatch(sidebar, /SidebarMenuAction/);
 });

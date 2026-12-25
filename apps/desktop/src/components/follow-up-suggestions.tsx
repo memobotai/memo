@@ -17,7 +17,7 @@ export const ThreadFollowupSuggestions: FC = () => {
         {suggestions.map((suggestion, idx) => (
           <ThreadPrimitive.Suggestion
             key={idx}
-            className="aui-thread-followup-suggestion bg-background hover:bg-muted/80 rounded-md border px-3 py-1 text-sm transition-colors ease-in"
+            className="aui-thread-followup-suggestion border border-border bg-card px-2 py-1 font-mono text-xs hover:bg-muted"
             prompt={suggestion.prompt}
             method="replace"
             autoSend

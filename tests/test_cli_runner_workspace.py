@@ -2,13 +2,35 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, mock
 
-from utils.gateway.cli_runner import _memo_tool_groups, _workspace_slug, agent_workspace
+from utils.gateway.cli_runner import (
+    _cli_env,
+    _codex_args,
+    _memo_tool_groups,
+    _workspace_slug,
+    agent_workspace,
+)
 
 
 class AgentWorkspaceTests(TestCase):
     def test_explicitly_empty_tool_access_stays_empty(self) -> None:
         self.assertEqual(_memo_tool_groups({"allowedTools": []}), [])
         self.assertEqual(_memo_tool_groups({"allowedTools": ["browser"]}), ["browser"])
+
+    def test_thinking_mode_reaches_codex_and_claude(self) -> None:
+        args = _codex_args(
+            "gpt-5.6-luna",
+            "hello",
+            {"permissionMode": "always_ask", "thinkingMode": "high"},
+        )
+        self.assertIn("--effort", args)
+        self.assertEqual(args[args.index("--effort") + 1], "high")
+        self.assertNotIn(
+            "--effort",
+            _codex_args("gpt-5.6-luna", "hello", {"thinkingMode": "off"}),
+        )
+        with mock.patch.dict("os.environ", {}, clear=False):
+            env = _cli_env("claude", {"thinkingMode": "medium"})
+        self.assertEqual(env["MAX_THINKING_TOKENS"], "8192")
 
     def test_slug_normalizes_agent_names(self) -> None:
         self.assertEqual(_workspace_slug("Memo Bot!"), "memo-bot")
