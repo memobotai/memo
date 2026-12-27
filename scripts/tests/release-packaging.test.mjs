@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 const readText = (path) =>
@@ -62,7 +65,86 @@ test("binary workflow creates releases automatically from the main branch versio
   assert.match(workflow, /memo-ios-\$\{tag\}\.ipa/);
   assert.match(workflow, /should_build=false/);
   assert.match(workflow, /if: needs\.prepare\.outputs\.should_build == 'true'/);
-  assert.match(workflow, /needs: \[prepare, build\]/);
+  assert.match(workflow, /needs: \[prepare, build, build-android, build-ios\]/);
+});
+
+test("phone app declares microphone permissions and uses the Memo icons", () => {
+  const phoneConfig = JSON.parse(readText("apps/phone/app.json"));
+  const expo = phoneConfig.expo;
+  assert.ok(expo.ios.infoPlist.NSMicrophoneUsageDescription);
+  assert.equal(typeof expo.ios.buildNumber, "string");
+  assert.ok(expo.android.permissions.includes("android.permission.RECORD_AUDIO"));
+  const cameraPlugin = expo.plugins.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === "expo-camera",
+  );
+  assert.notEqual(cameraPlugin[1].microphonePermission, false);
+  const audioPlugin = expo.plugins.find(
+    (plugin) => Array.isArray(plugin) && plugin[0] === "expo-audio",
+  );
+  assert.equal(audioPlugin[1].recordAudioAndroid, true);
+  assert.equal(expo.icon, "./assets/icon.png");
+  for (const asset of [
+    "icon.png",
+    "splash-icon.png",
+    "android-icon-foreground.png",
+    "android-icon-background.png",
+    "android-icon-monochrome.png",
+    "favicon.png",
+  ]) {
+    const header = readFileSync(`apps/phone/assets/${asset}`);
+    assert.equal(header.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", asset);
+  }
+});
+
+test("release publishes an AltStore source for the iOS IPA", () => {
+  assert.match(workflow, /node scripts\/altstore-source\.mjs/);
+  assert.match(workflow, /altstore-source\.json/);
+  assert.match(workflow, /altstore-source\.json\) has_altstore=true/);
+  const temp = mkdtempSync(join(tmpdir(), "memo-altstore-"));
+  try {
+    const ipa = join(temp, "fake.ipa");
+    writeFileSync(ipa, Buffer.alloc(1234, 1));
+    const output = join(temp, "source.json");
+    const result = spawnSync(process.execPath, ["scripts/altstore-source.mjs"], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        ALTSTORE_IPA_PATH: ipa,
+        ALTSTORE_OUTPUT: output,
+        ALTSTORE_DATE: "2026-12-27",
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const source = JSON.parse(readFileSync(output, "utf8"));
+    const pkg = JSON.parse(readText("package.json"));
+    const phone = JSON.parse(readText("apps/phone/app.json")).expo;
+    assert.equal(source.identifier, "com.memo.phone.source");
+    assert.equal(source.apps.length, 1);
+    const app = source.apps[0];
+    assert.equal(app.bundleIdentifier, "com.memo.phone");
+    assert.equal(
+      app.iconURL,
+      "https://raw.githubusercontent.com/memobotai/memo/main/apps/phone/assets/icon.png",
+    );
+    assert.equal(
+      app.appPermissions.privacy.NSMicrophoneUsageDescription,
+      phone.ios.infoPlist.NSMicrophoneUsageDescription,
+    );
+    assert.ok(app.appPermissions.privacy.NSCameraUsageDescription);
+    assert.ok(app.appPermissions.privacy.NSLocalNetworkUsageDescription);
+    const version = app.versions[0];
+    assert.equal(version.version, pkg.version);
+    assert.equal(version.buildVersion, phone.ios.buildNumber);
+    assert.equal(version.date, "2026-12-27");
+    assert.equal(version.size, 1234);
+    assert.equal(version.minOSVersion, phone.ios.deploymentTarget);
+    assert.equal(
+      version.downloadURL,
+      `https://github.com/memobotai/memo/releases/download/v${pkg.version}/memo-ios-v${pkg.version}.ipa`,
+    );
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
 test("repository keeps source bootstrap installers", () => {

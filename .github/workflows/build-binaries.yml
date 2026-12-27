@@ -59,6 +59,7 @@ jobs:
               has_desktop_macos=false
               has_android=false
               has_ios=false
+              has_altstore=false
               while IFS= read -r asset; do
                 case "${asset}" in
                   "memo-linux-${tag}.tar.gz") has_linux=true ;;
@@ -69,9 +70,10 @@ jobs:
                   memo-desktop-darwin-*.zip) has_desktop_macos=true ;;
                   "memo-android-${tag}.apk") has_android=true ;;
                   "memo-ios-${tag}.ipa") has_ios=true ;;
+                  altstore-source.json) has_altstore=true ;;
                 esac
               done <<< "${assets}"
-              if [ "${has_linux}" = true ] && [ "${has_windows}" = true ] && [ "${has_macos}" = true ] && [ "${has_desktop_linux}" = true ] && [ "${has_desktop_windows}" = true ] && [ "${has_desktop_macos}" = true ] && [ "${has_android}" = true ] && [ "${has_ios}" = true ]; then
+              if [ "${has_linux}" = true ] && [ "${has_windows}" = true ] && [ "${has_macos}" = true ] && [ "${has_desktop_linux}" = true ] && [ "${has_desktop_windows}" = true ] && [ "${has_desktop_macos}" = true ] && [ "${has_android}" = true ] && [ "${has_ios}" = true ] && [ "${has_altstore}" = true ]; then
                 echo "Release ${tag} already has all platform archives. Skipping build."
                 should_build=false
               else
@@ -302,7 +304,7 @@ jobs:
 
   publish-release:
     name: Attach binaries to release
-    needs: [prepare, build]
+    needs: [prepare, build, build-android, build-ios]
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -312,6 +314,8 @@ jobs:
           pattern: memo-*
           path: dist
           merge-multiple: true
+      - name: Generate AltStore source
+        run: node scripts/altstore-source.mjs
       - name: Publish binaries
         uses: softprops/action-gh-release@v2
         with:
@@ -321,6 +325,7 @@ jobs:
             dist/*.zip
             dist/*.apk
             dist/*.ipa
+            altstore-source.json
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

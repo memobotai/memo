@@ -3,13 +3,14 @@
     "name": "Memo",
     "slug": "phone",
     "scheme": "memo",
-    "version": "1.0.0",
+    "version": "3.1.20",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.memo.phone",
+      "buildNumber": "3.1.20",
       "deploymentTarget": "16.4",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Memo connects to your Memo gateway on the local network.",
@@ -18,13 +19,17 @@
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.memo.phone"
+      "package": "com.memo.phone",
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -36,14 +41,14 @@
         "expo-camera",
         {
           "cameraPermission": "Allow Memo to scan the pairing QR code from your computer.",
-          "microphonePermission": false,
           "recordAudioAndroid": false
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Memo to dictate chat messages with the microphone."
+          "microphonePermission": "Allow Memo to dictate chat messages with the microphone.",
+          "recordAudioAndroid": true
         }
       ]
     ]

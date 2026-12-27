@@ -67,11 +67,21 @@ desktop packages for Linux, Windows and macOS and attaches them to the new
 the expected format, the workflow builds them and attaches them. Linux
 downloads are `.tar.gz` files; Windows and macOS downloads are `.zip` files.
 The release also includes the phone app as an Android `.apk` file and an
-unsigned iOS `.ipa` file. The iOS file needs signing before it can be installed
-on a physical device. Installers download the desktop app from the latest release. The installer app
-also downloads the install script from the `main` branch when it starts, and
-uses its bundled copy when it is offline. Bump the version, then push to `main`
-to publish a new release.
+unsigned iOS `.ipa` file. Installers download the desktop app from the latest
+release. The installer app also downloads the install script from the `main`
+branch when it starts, and uses its bundled copy when it is offline. Bump the
+version, then push to `main` to publish a new release.
+
+### iPhone and iPad (AltStore and SideStore)
+
+The release includes an AltStore source file for the Memo phone app. Add this
+source in AltStore Classic or SideStore:
+
+```text
+https://github.com/memobotai/memo/releases/latest/download/altstore-source.json
+```
+
+AltStore and SideStore sign the unsigned IPA with your own Apple ID.
 
 ## Updates
 

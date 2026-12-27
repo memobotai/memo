@@ -1,6 +1,6 @@
 {
   "name": "memo",
-  "version": "3.1.19",
+  "version": "3.1.20",
   "private": true,
   "packageManager": "pnpm@11.20.0",
   "scripts": {
