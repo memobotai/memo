@@ -18,7 +18,11 @@ case "$(uname -m)" in
   *) echo "Memo does not support this architecture: $(uname -m)." >&2; exit 1 ;;
 esac
 MEMO_DESKTOP_BUNDLE="Memo-${MEMO_PLATFORM}-${MEMO_ARCH}"
-MEMO_DESKTOP_ASSET="memo-desktop-${MEMO_PLATFORM}-${MEMO_ARCH}.tar.gz"
+if [ "${MEMO_PLATFORM}" = "darwin" ]; then
+  MEMO_DESKTOP_ASSET="memo-desktop-${MEMO_PLATFORM}-${MEMO_ARCH}.zip"
+else
+  MEMO_DESKTOP_ASSET="memo-desktop-${MEMO_PLATFORM}-${MEMO_ARCH}.tar.gz"
+fi
 
 command -v git >/dev/null 2>&1 || { echo "Git is required. Install Git and retry." >&2; exit 1; }
 
@@ -74,7 +78,11 @@ if ! curl -fsSL "${MEMO_RELEASES_URL}/${MEMO_DESKTOP_ASSET}" -o "${MEMO_DESKTOP_
   exit 1
 fi
 rm -rf "${MEMO_BIN}/${MEMO_DESKTOP_BUNDLE}"
-tar -xzf "${MEMO_DESKTOP_ARCHIVE}" -C "${MEMO_BIN}"
+if [ "${MEMO_PLATFORM}" = "darwin" ]; then
+  unzip -o -q "${MEMO_DESKTOP_ARCHIVE}" -d "${MEMO_BIN}"
+else
+  tar -xzf "${MEMO_DESKTOP_ARCHIVE}" -C "${MEMO_BIN}"
+fi
 if [ ! -d "${MEMO_BIN}/${MEMO_DESKTOP_BUNDLE}" ]; then
   echo "The Memo desktop download did not contain ${MEMO_DESKTOP_BUNDLE}." >&2
   exit 1

@@ -15,12 +15,25 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /actions\/download-artifact@v4/);
   assert.match(workflow, /softprops\/action-gh-release@v2/);
   assert.match(workflow, /tag_name: \$\{\{ needs\.prepare\.outputs\.tag \}\}/);
-  assert.match(workflow, /files: dist\/\*\.tar\.gz/);
+  assert.match(workflow, /files: \|\n\s+dist\/\*\.tar\.gz\n\s+dist\/\*\.zip/);
   assert.match(workflow, /fail_on_unmatched_files: true/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /bundle\/msi\/\*\.msi/);
   assert.match(workflow, /BUNDLE_DIR=.*Memo-\*/);
-  assert.match(workflow, /dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.tar\.gz/);
+  assert.match(workflow, /tar -czf "dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.tar\.gz"/);
+  assert.ok(
+    workflow.includes(
+      "Compress-Archive -Path 'dist\\\\*' -DestinationPath 'memo-${PLATFORM}-${RELEASE_TAG}.zip' -Force",
+    ),
+  );
+  assert.ok(
+    workflow.includes(
+      "Compress-Archive -Path 'apps\\\\desktop\\\\out\\\\${BUNDLE_NAME}' -DestinationPath 'dist\\\\memo-desktop-${BUNDLE_NAME#Memo-}.zip' -Force",
+    ),
+  );
+  assert.match(workflow, /zip -qry "\.\.\/memo-\$\{PLATFORM\}-\$\{RELEASE_TAG\}\.zip"/);
+  assert.match(workflow, /zip -qry "\.\.\/\.\.\/\.\.\/dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.zip"/);
+  assert.match(workflow, /tar -czf "\.\.\/memo-\$\{PLATFORM\}-\$\{RELEASE_TAG\}\.tar\.gz"/);
   assert.match(workflow, /Release tag contains unsupported characters/);
 });
 
@@ -59,15 +72,18 @@ test("installers clone Memo into the managed app directory", () => {
   assert.match(posix, /pnpm install --frozen-lockfile/);
   assert.match(posix, /portaudio/);
   assert.match(posix, /releases\/latest\/download/);
+  assert.match(posix, /memo-desktop-\$\{MEMO_PLATFORM\}-\$\{MEMO_ARCH\}\.zip/);
   assert.match(posix, /memo-desktop-\$\{MEMO_PLATFORM\}-\$\{MEMO_ARCH\}\.tar\.gz/);
+  assert.match(posix, /unzip -o -q/);
   assert.match(posix, /MEMO_DESKTOP_BUNDLE/);
   assert.match(posix, /tar -xzf/);
   assert.match(posix, /MEMO_BIN}\/memo/);
   assert.match(posix, /\.memo\/bin/);
   assert.match(windows, /releases\/latest\/download/);
-  assert.match(windows, /memo-desktop-win32-\$MemoArch\.tar\.gz/);
+  assert.match(windows, /memo-desktop-win32-\$MemoArch\.zip/);
   assert.match(windows, /Memo-win32-\$MemoArch/);
-  assert.match(windows, /tar\.exe -xzf/);
+  assert.match(windows, /Expand-Archive/);
+  assert.doesNotMatch(windows, /\.tar\.gz/);
   assert.match(pyproject, /^memo = "utils\.cli:main"$/m);
   assert.doesNotMatch(`${windows}\n${posix}\n${pyproject}`, /memo-legacy/);
 });
@@ -86,6 +102,9 @@ test("memo desktop uses the compiled release app in ~/.memo/bin and installs an 
   assert.doesNotMatch(desktop, /@memo\/desktop.*package/s);
   assert.match(desktop, /releases\/latest\/download/);
   assert.match(desktop, /memo-desktop-/);
+  assert.match(desktop, /archiveExtension = platformDir === "linux" \? "tar\.gz" : "zip"/);
+  assert.match(desktop, /run\("unzip"/);
+  assert.match(desktop, /Expand-Archive/);
   assert.match(desktop, /\.memo-desktop-release/);
   assert.match(desktop, /install-start-menu\.ps1/);
   assert.match(desktop, /memo\.desktop/);

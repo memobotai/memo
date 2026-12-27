@@ -39,7 +39,8 @@ const executable =
     : process.platform === "darwin"
       ? path.join(bundleRoot, "Memo.app", "Contents", "MacOS", "Memo")
       : path.join(bundleRoot, "Memo");
-const assetName = `memo-desktop-${platformDir}-${archDir}.tar.gz`;
+const archiveExtension = platformDir === "linux" ? "tar.gz" : "zip";
+const assetName = `memo-desktop-${platformDir}-${archDir}.${archiveExtension}`;
 const releaseUrl =
   process.env.MEMO_DESKTOP_RELEASE_URL ||
   `https://github.com/jsah-mc/memo/releases/latest/download/${assetName}`;
@@ -78,12 +79,26 @@ async function downloadDesktop() {
       `Could not download Memo desktop (${response.status} ${response.statusText}).`,
     );
   }
-  const archive = path.join(os.tmpdir(), `memo-desktop-${process.pid}.tar.gz`);
+  const archive = path.join(
+    os.tmpdir(),
+    `memo-desktop-${process.pid}.${archiveExtension}`,
+  );
   await pipeline(Readable.fromWeb(response.body), createWriteStream(archive));
   try {
     rmSync(bundleRoot, { recursive: true, force: true });
     mkdirSync(binRoot, { recursive: true });
-    run("tar", ["-xzf", archive, "-C", binRoot]);
+    if (platformDir === "linux") {
+      run("tar", ["-xzf", archive, "-C", binRoot]);
+    } else if (platformDir === "win32") {
+      const quote = (value) => `'${value.replace(/'/g, "''")}'`;
+      run("powershell.exe", [
+        "-NoProfile",
+        "-Command",
+        `Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(binRoot)} -Force`,
+      ]);
+    } else {
+      run("unzip", ["-o", "-q", archive, "-d", binRoot]);
+    }
   } finally {
     rmSync(archive, { force: true });
   }

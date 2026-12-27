@@ -144,21 +144,32 @@ jobs:
             cp apps/desktop/out/make/zip/linux/x64/*.zip dist/ 2>/dev/null || true
             cp apps/installer/src-tauri/target/release/bundle/appimage/*.AppImage dist/ 2>/dev/null || true
           fi
-          cd dist
-          tar -czf "memo-${PLATFORM}-${RELEASE_TAG}.tar.gz" *
-          cd ..
           BUNDLE_DIR="$(find apps/desktop/out -maxdepth 1 -mindepth 1 -type d -name 'Memo-*' | head -n 1)"
           if [ -z "${BUNDLE_DIR}" ]; then
             echo "::error::Desktop package directory was not created."
             exit 1
           fi
           BUNDLE_NAME="$(basename "${BUNDLE_DIR}")"
-          tar -czf "dist/memo-desktop-${BUNDLE_NAME#Memo-}.tar.gz" -C apps/desktop/out "${BUNDLE_NAME}"
+          if [ "${{ matrix.os }}" = "windows-latest" ]; then
+            powershell.exe -NoProfile -Command "Compress-Archive -Path 'dist\\*' -DestinationPath 'memo-${PLATFORM}-${RELEASE_TAG}.zip' -Force"
+            mv "memo-${PLATFORM}-${RELEASE_TAG}.zip" dist/
+            powershell.exe -NoProfile -Command "Compress-Archive -Path 'apps\\desktop\\out\\${BUNDLE_NAME}' -DestinationPath 'dist\\memo-desktop-${BUNDLE_NAME#Memo-}.zip' -Force"
+          elif [ "${{ matrix.os }}" = "macos-latest" ]; then
+            (cd dist && zip -qry "../memo-${PLATFORM}-${RELEASE_TAG}.zip" .)
+            mv "memo-${PLATFORM}-${RELEASE_TAG}.zip" dist/
+            (cd apps/desktop/out && zip -qry "../../../dist/memo-desktop-${BUNDLE_NAME#Memo-}.zip" "${BUNDLE_NAME}")
+          else
+            (cd dist && tar -czf "../memo-${PLATFORM}-${RELEASE_TAG}.tar.gz" *)
+            mv "memo-${PLATFORM}-${RELEASE_TAG}.tar.gz" dist/
+            tar -czf "dist/memo-desktop-${BUNDLE_NAME#Memo-}.tar.gz" -C apps/desktop/out "${BUNDLE_NAME}"
+          fi
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
           name: memo-${{ matrix.platform }}-${{ needs.prepare.outputs.tag }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
 
   publish-release:
     name: Attach binaries to release
@@ -176,7 +187,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          files: dist/*.tar.gz
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

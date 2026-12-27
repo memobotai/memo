@@ -10,7 +10,7 @@ $Repository = "https://github.com/jsah-mc/memo.git"
 $MemoReleasesUrl = if ($env:MEMO_RELEASES_URL) { $env:MEMO_RELEASES_URL } else { "https://github.com/jsah-mc/memo/releases/latest/download" }
 $MemoArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 $MemoDesktopBundle = "Memo-win32-$MemoArch"
-$MemoDesktopAsset = "memo-desktop-win32-$MemoArch.tar.gz"
+$MemoDesktopAsset = "memo-desktop-win32-$MemoArch.zip"
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
   throw "Git is required. Install Git, then run this installer again."
@@ -32,15 +32,15 @@ if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force $MemoRoot, $MemoBin | Out-Null
 
 Write-Host "Downloading Memo desktop..."
-$MemoDesktopArchive = Join-Path $env:TEMP "memo-desktop-$PID.tar.gz"
+$MemoDesktopArchive = Join-Path $env:TEMP "memo-desktop-$PID.zip"
 try {
   Invoke-WebRequest -UseBasicParsing -Uri "$MemoReleasesUrl/$MemoDesktopAsset" -OutFile $MemoDesktopArchive
   $MemoDesktopPath = Join-Path $MemoBin $MemoDesktopBundle
   if (Test-Path $MemoDesktopPath) {
     Remove-Item -LiteralPath $MemoDesktopPath -Recurse -Force
   }
-  & tar.exe -xzf $MemoDesktopArchive -C $MemoBin
-  if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $MemoDesktopPath "Memo.exe"))) {
+  Expand-Archive -LiteralPath $MemoDesktopArchive -DestinationPath $MemoBin -Force
+  if (-not (Test-Path (Join-Path $MemoDesktopPath "Memo.exe"))) {
     throw "Could not install the Memo desktop app from GitHub."
   }
 } finally {
