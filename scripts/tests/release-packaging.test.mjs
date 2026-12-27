@@ -34,6 +34,7 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /zip -qry "\.\.\/memo-\$\{PLATFORM\}-\$\{RELEASE_TAG\}\.zip"/);
   assert.match(workflow, /zip -qry "\.\.\/\.\.\/\.\.\/dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.zip"/);
   assert.match(workflow, /tar -czf "\.\.\/memo-\$\{PLATFORM\}-\$\{RELEASE_TAG\}\.tar\.gz"/);
+  assert.doesNotMatch(workflow, /make\/zip\/linux/);
   assert.match(workflow, /Release tag contains unsupported characters/);
 });
 
