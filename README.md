@@ -66,7 +66,9 @@ desktop packages for Linux, Windows and macOS and attaches them to the new
 `v<version>` release. If a release exists but is missing platform archives in
 the expected format, the workflow builds them and attaches them. Linux
 downloads are `.tar.gz` files; Windows and macOS downloads are `.zip` files.
-Installers download the desktop app from the latest release. The installer app
+The release also includes the phone app as an Android `.apk` file and an
+unsigned iOS `.ipa` file. The iOS file needs signing before it can be installed
+on a physical device. Installers download the desktop app from the latest release. The installer app
 also downloads the install script from the `main` branch when it starts, and
 uses its bundled copy when it is offline. Bump the version, then push to `main`
 to publish a new release.

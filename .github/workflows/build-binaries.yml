@@ -57,6 +57,8 @@ jobs:
               has_desktop_linux=false
               has_desktop_windows=false
               has_desktop_macos=false
+              has_android=false
+              has_ios=false
               while IFS= read -r asset; do
                 case "${asset}" in
                   "memo-linux-${tag}.tar.gz") has_linux=true ;;
@@ -65,9 +67,11 @@ jobs:
                   memo-desktop-*.tar.gz) has_desktop_linux=true ;;
                   memo-desktop-win32-*.zip) has_desktop_windows=true ;;
                   memo-desktop-darwin-*.zip) has_desktop_macos=true ;;
+                  "memo-android-${tag}.apk") has_android=true ;;
+                  "memo-ios-${tag}.ipa") has_ios=true ;;
                 esac
               done <<< "${assets}"
-              if [ "${has_linux}" = true ] && [ "${has_windows}" = true ] && [ "${has_macos}" = true ] && [ "${has_desktop_linux}" = true ] && [ "${has_desktop_windows}" = true ] && [ "${has_desktop_macos}" = true ]; then
+              if [ "${has_linux}" = true ] && [ "${has_windows}" = true ] && [ "${has_macos}" = true ] && [ "${has_desktop_linux}" = true ] && [ "${has_desktop_windows}" = true ] && [ "${has_desktop_macos}" = true ] && [ "${has_android}" = true ] && [ "${has_ios}" = true ]; then
                 echo "Release ${tag} already has all platform archives. Skipping build."
                 should_build=false
               else
@@ -189,6 +193,113 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
 
+  build-android:
+    name: Build Android APK
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate Android project
+        working-directory: apps/phone
+        run: pnpm exec expo prebuild --platform android --no-install
+      - name: Build APK
+        working-directory: apps/phone/android
+        run: ./gradlew assembleRelease --no-daemon
+      - name: Collect APK
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          mkdir -p dist
+          APK="$(find apps/phone/android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "${APK}" ]; then
+            echo "::error::No Android APK was built."
+            exit 1
+          fi
+          cp "${APK}" "dist/memo-android-${RELEASE_TAG}.apk"
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-android-${{ needs.prepare.outputs.tag }}
+          path: dist/*.apk
+          if-no-files-found: error
+
+  build-ios:
+    name: Build iOS IPA
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Generate iOS project
+        working-directory: apps/phone
+        run: pnpm exec expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        working-directory: apps/phone/ios
+        run: pod install
+      - name: Build unsigned app
+        working-directory: apps/phone/ios
+        shell: bash
+        run: |
+          WS=$(ls -d *.xcworkspace | head -n 1)
+          SCHEME="${WS%.xcworkspace}"
+          xcodebuild \
+            -workspace "$WS" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: Collect IPA
+        working-directory: apps/phone/ios
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)
+          if [ -z "$APP" ]; then
+            echo "::error::No iOS app bundle was built."
+            exit 1
+          fi
+          rm -rf Payload
+          mkdir Payload
+          cp -R "$APP" Payload/
+          mkdir -p "${GITHUB_WORKSPACE}/dist"
+          ditto -c -k --sequesterRsrc --keepParent Payload "${GITHUB_WORKSPACE}/dist/memo-ios-${RELEASE_TAG}.ipa"
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: memo-ios-${{ needs.prepare.outputs.tag }}
+          path: dist/*.ipa
+          if-no-files-found: error
+
   publish-release:
     name: Attach binaries to release
     needs: [prepare, build]
@@ -208,6 +319,8 @@ jobs:
           files: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.apk
+            dist/*.ipa
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

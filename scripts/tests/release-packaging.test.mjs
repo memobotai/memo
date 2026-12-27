@@ -17,7 +17,14 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /actions\/download-artifact@v4/);
   assert.match(workflow, /softprops\/action-gh-release@v2/);
   assert.match(workflow, /tag_name: \$\{\{ needs\.prepare\.outputs\.tag \}\}/);
-  assert.match(workflow, /files: \|\n\s+dist\/\*\.tar\.gz\n\s+dist\/\*\.zip/);
+  assert.match(workflow, /files: \|\n\s+dist\/\*\.tar\.gz\n\s+dist\/\*\.zip\n\s+dist\/\*\.apk\n\s+dist\/\*\.ipa/);
+  assert.match(workflow, /expo prebuild --platform android --no-install/);
+  assert.match(workflow, /\.\/gradlew assembleRelease --no-daemon/);
+  assert.match(workflow, /dist\/memo-android-\$\{RELEASE_TAG\}\.apk/);
+  assert.match(workflow, /expo prebuild --platform ios --no-install/);
+  assert.match(workflow, /xcodebuild \\/);
+  assert.match(workflow, /ditto -c -k --sequesterRsrc --keepParent Payload/);
+  assert.match(workflow, /dist\/memo-ios-\$\{RELEASE_TAG\}\.ipa/);
   assert.match(workflow, /fail_on_unmatched_files: true/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /bundle\/msi\/\*\.msi/);
@@ -51,6 +58,8 @@ test("binary workflow creates releases automatically from the main branch versio
   assert.match(workflow, /memo-desktop-\*\.tar\.gz/);
   assert.match(workflow, /memo-desktop-win32-\*\.zip/);
   assert.match(workflow, /memo-desktop-darwin-\*\.zip/);
+  assert.match(workflow, /memo-android-\$\{tag\}\.apk/);
+  assert.match(workflow, /memo-ios-\$\{tag\}\.ipa/);
   assert.match(workflow, /should_build=false/);
   assert.match(workflow, /if: needs\.prepare\.outputs\.should_build == 'true'/);
   assert.match(workflow, /needs: \[prepare, build\]/);
