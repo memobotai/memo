@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const workflow = readFileSync(".github/workflows/build-binaries.yml", "utf8");
-const windows = readFileSync("scripts/install.ps1", "utf8");
-const posix = readFileSync("scripts/install.sh", "utf8");
-const desktop = readFileSync("scripts/launch-desktop.mjs", "utf8");
-const uninstaller = readFileSync("scripts/uninstall.ps1", "utf8");
-const pyproject = readFileSync("pyproject.toml", "utf8");
+const readText = (path) =>
+  readFileSync(path, "utf8").replace(/\r\n/g, "\n");
+const workflow = readText(".github/workflows/build-binaries.yml");
+const windows = readText("scripts/install.ps1");
+const posix = readText("scripts/install.sh");
+const desktop = readText("scripts/launch-desktop.mjs");
+const uninstaller = readText("scripts/uninstall.ps1");
+const pyproject = readText("pyproject.toml");
 
 test("binary workflow publishes platform archives to the selected release tag", () => {
   assert.match(workflow, /workflow_dispatch:[\s\S]*release_tag:[\s\S]*required: true/);
@@ -55,7 +57,7 @@ test("binary workflow creates releases automatically from the main branch versio
 });
 
 test("repository keeps source bootstrap installers", () => {
-  const installerWorkflow = readFileSync(".github/workflows/release.yml", "utf8");
+  const installerWorkflow = readText(".github/workflows/release.yml");
   assert.match(installerWorkflow, /scripts\/install\.ps1/);
   assert.match(installerWorkflow, /scripts\/install\.sh/);
   assert.doesNotMatch(installerWorkflow, /cargo|tauri/i);
@@ -63,7 +65,7 @@ test("repository keeps source bootstrap installers", () => {
 
 test("installer app bundles install scripts at the resource root", () => {
   const config = JSON.parse(
-    readFileSync("apps/installer/src-tauri/tauri.conf.json", "utf8"),
+    readText("apps/installer/src-tauri/tauri.conf.json"),
   );
   assert.deepEqual(config.bundle.resources, {
     "../../../install.ps1": "install.ps1",
@@ -72,7 +74,7 @@ test("installer app bundles install scripts at the resource root", () => {
 });
 
 test("installer app fetches the install script online with a bundled fallback", () => {
-  const installer = readFileSync("apps/installer/src-tauri/src/lib.rs", "utf8");
+  const installer = readText("apps/installer/src-tauri/src/lib.rs");
   assert.match(
     installer,
     /https:\/\/raw\.githubusercontent\.com\/memobotai\/memo\/main/,
@@ -120,7 +122,7 @@ test("installers clone Memo into the managed app directory", () => {
 });
 
 test("Windows registers Memo as an installed app with safe removal", () => {
-  const registration = readFileSync("scripts/install-start-menu.ps1", "utf8");
+  const registration = readText("scripts/install-start-menu.ps1");
   assert.match(registration, /CurrentVersion\\Uninstall\\Memo/);
   assert.match(registration, /QuietUninstallString/);
   assert.match(uninstaller, /Join-Path.*Memo\.lnk/);
