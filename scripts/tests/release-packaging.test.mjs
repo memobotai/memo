@@ -61,6 +61,16 @@ test("repository keeps source bootstrap installers", () => {
   assert.doesNotMatch(installerWorkflow, /cargo|tauri/i);
 });
 
+test("installer app bundles install scripts at the resource root", () => {
+  const config = JSON.parse(
+    readFileSync("apps/installer/src-tauri/tauri.conf.json", "utf8"),
+  );
+  assert.deepEqual(config.bundle.resources, {
+    "../../../install.ps1": "install.ps1",
+    "../../../install.sh": "install.sh",
+  });
+});
+
 test("installers clone Memo into the managed app directory", () => {
   assert.match(windows, /\.memo/);
   assert.match(windows, /git clone/);
@@ -86,6 +96,10 @@ test("installers clone Memo into the managed app directory", () => {
   assert.match(posix, /tar -xzf/);
   assert.match(posix, /MEMO_BIN}\/memo/);
   assert.match(posix, /\.memo\/bin/);
+  assert.match(posix, /https:\/\/github\.com\/memobotai\/memo\.git/);
+  assert.match(posix, /https:\/\/github\.com\/memobotai\/memo\/releases\/latest\/download/);
+  assert.match(windows, /https:\/\/github\.com\/memobotai\/memo\.git/);
+  assert.match(windows, /https:\/\/github\.com\/memobotai\/memo\/releases\/latest\/download/);
   assert.match(windows, /releases\/latest\/download/);
   assert.match(windows, /memo-desktop-win32-\$MemoArch\.zip/);
   assert.match(windows, /Memo-win32-\$MemoArch/);

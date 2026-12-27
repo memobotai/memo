@@ -4,8 +4,8 @@ set -eu
 MEMO_ROOT="${HOME}/.memo"
 MEMO_APP="${MEMO_ROOT}/app"
 MEMO_BIN="${MEMO_ROOT}/bin"
-REPOSITORY="https://github.com/jsah-mc/memo.git"
-MEMO_RELEASES_URL="${MEMO_RELEASES_URL:-https://github.com/jsah-mc/memo/releases/latest/download}"
+REPOSITORY="https://github.com/memobotai/memo.git"
+MEMO_RELEASES_URL="${MEMO_RELEASES_URL:-https://github.com/memobotai/memo/releases/latest/download}"
 
 case "$(uname -s)" in
   Linux) MEMO_PLATFORM="linux" ;;

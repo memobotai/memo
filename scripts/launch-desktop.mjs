@@ -43,7 +43,7 @@ const archiveExtension = platformDir === "linux" ? "tar.gz" : "zip";
 const assetName = `memo-desktop-${platformDir}-${archDir}.${archiveExtension}`;
 const releaseUrl =
   process.env.MEMO_DESKTOP_RELEASE_URL ||
-  `https://github.com/jsah-mc/memo/releases/latest/download/${assetName}`;
+  `https://github.com/memobotai/memo/releases/latest/download/${assetName}`;
 const marker = path.join(binRoot, ".memo-desktop-release");
 const buildOnly = process.argv.includes("--build-only");
 const ifInstalled = process.argv.includes("--if-installed");

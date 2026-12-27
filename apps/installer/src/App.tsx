@@ -90,6 +90,7 @@ export default function App() {
         ...prev,
         { stream: "stderr", line: `Installer error: ${e}` },
       ]);
+      setExitCode(-1);
       setRunning(false);
     }
   };
@@ -201,7 +202,7 @@ export default function App() {
       )}
 
       <footer className="footer">
-        Memo installs to ~/.memo · source: github.com/jsah-mc/memo
+        Memo installs to ~/.memo · source: github.com/memobotai/memo
       </footer>
     </div>
   );
