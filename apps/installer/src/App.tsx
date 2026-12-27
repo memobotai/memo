@@ -27,7 +27,7 @@ const STEPS = [
 
 function stepForLine(line: string): number {
   const l = line.toLowerCase();
-  if (l.includes("clone") || l.includes("fetch") || l.includes("pull")) return 1;
+  if (l.includes("clone") || l.includes("fetch") || l.includes("pull") || l.includes("download")) return 1;
   if (l.includes("uv sync") || l.includes("pnpm install") || l.includes("installing")) return 2;
   if (l.includes("shortcut") || l.includes("start menu") || l.includes("path")) return 3;
   return -1;
@@ -99,7 +99,11 @@ export default function App() {
   return (
     <div className="app">
       <header className="header">
-        <div className="logo">// MEMO</div>
+        <div className="brand">
+          <img className="logo-mark" src="/memo-icon.svg" alt="" />
+          <span className="logo">memo</span>
+          <span className="badge">installer</span>
+        </div>
         <p className="tagline">Your local agent workspace — desktop, terminal, and gateway.</p>
       </header>
 
@@ -108,14 +112,14 @@ export default function App() {
         {status?.installed ? (
           <p className="muted">
             Memo {status.version ?? ""} is already installed at{" "}
-            <code>{status.app_dir}</code>. Running the installer will pull the
-            latest version and refresh dependencies.
+            <code>{status.app_dir}</code>. Running the installer will download the
+            latest desktop app and refresh dependencies.
           </p>
         ) : (
           <p className="muted">
-            This installs Memo to <code>~/.memo</code>, adds the{" "}
-            <code>memo</code> command to your PATH, and creates a Start menu
-            shortcut.
+            This installs Memo to <code>~/.memo</code>, downloads the compiled
+            desktop app from GitHub, adds the <code>memo</code> command to your
+            PATH, and creates a Start menu shortcut.
           </p>
         )}
 

@@ -1,83 +1,146 @@
-import { Stack, Tabs } from "expo-router";
+import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { MessageCircle, Settings, Users } from "lucide-react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { useColorScheme, useWindowDimensions } from "react-native";
-import { PhoneProvider } from "@/src/providers/phone-provider";
-import { colors } from "@/src/theme";
+import { StyleSheet, Text, View } from "react-native";
+import { PhonePreferencesProvider } from "@/src/providers/phone-preferences";
+import { PhoneProvider, usePhone } from "@/src/providers/phone-provider";
+import { nativeStackScreenOptions } from "@/src/theme";
+import {
+  PhoneThemeProvider,
+  usePhoneTheme,
+} from "@/src/theme-provider";
+import { ThreadControlsProvider } from "@/src/thread-controls";
 
-export default function RootLayout() {
-  const { width } = useWindowDimensions();
-  const scheme = useColorScheme();
-  const palette = colors[scheme === "dark" ? "dark" : "light"];
-  const isPhoneLayout = width < 600;
+export const unstable_settings = {
+  initialRouteName: "index",
+};
+
+function RootNavigator() {
+  const { palette, isDark, nativeScheme } = usePhoneTheme();
+  const { hydrated, connected } = usePhone();
+
+  if (!hydrated) {
+    return (
+      <View style={[styles.loading, { backgroundColor: palette.background }]}>
+        <Text style={[styles.loadingText, { color: palette.mutedForeground }]}>
+          Connecting…
+        </Text>
+      </View>
+    );
+  }
 
   return (
-    <SafeAreaProvider>
-      <PhoneProvider>
-        <StatusBar style={scheme === "dark" ? "light" : "dark"} />
-        {isPhoneLayout ? (
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: palette.background },
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="chat" />
-            <Stack.Screen name="models" />
-            <Stack.Screen name="settings" />
-          </Stack>
-        ) : (
-          <Tabs
-            screenOptions={{
-              headerShown: false,
-              sceneStyle: { backgroundColor: palette.background },
-              tabBarStyle: {
-                height: 72,
-                paddingTop: 8,
-                backgroundColor: palette.sidebar,
-                borderTopColor: palette.border,
-              },
-              tabBarActiveTintColor: palette.brand,
-              tabBarInactiveTintColor: palette.mutedForeground,
-              tabBarLabelStyle: { fontSize: 11, fontWeight: "700" },
-            }}
-          >
-            <Tabs.Screen
+    <>
+      <StatusBar style={isDark ? "light" : "dark"} />
+      <ThreadControlsProvider>
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: palette.background },
+          }}
+        >
+          <Stack.Protected guard={!connected} redirectTo="/">
+            <Stack.Screen name="connect" options={{ headerShown: false }} />
+          </Stack.Protected>
+          <Stack.Protected guard={connected} redirectTo="/connect">
+            <Stack.Screen
               name="index"
               options={{
-                title: "Chat",
-                tabBarIcon: ({ color, size }) => (
-                  <MessageCircle size={size} color={color} />
-                ),
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "Agents",
               }}
             />
-            <Tabs.Screen
+            <Stack.Screen
               name="chat"
-              options={{ href: null }}
-            />
-            <Tabs.Screen
-              name="models"
               options={{
-                title: "Models",
-                tabBarIcon: ({ color, size }) => (
-                  <Users size={size} color={color} />
-                ),
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "Chat",
               }}
             />
-            <Tabs.Screen
+            <Stack.Screen
+              name="history"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "Chat History",
+              }}
+            />
+            <Stack.Screen
+              name="agent"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "Agent",
+              }}
+            />
+            <Stack.Screen
+              name="mcp-servers"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "MCP Servers",
+              }}
+            />
+            <Stack.Screen
+              name="mcp-server"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "MCP Server",
+              }}
+            />
+            <Stack.Screen
+              name="connections"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "App Connections",
+              }}
+            />
+            <Stack.Screen
+              name="runtimes"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "AI Agents",
+              }}
+            />
+            <Stack.Screen
               name="settings"
               options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
                 title: "Settings",
-                tabBarIcon: ({ color, size }) => (
-                  <Settings size={size} color={color} />
-                ),
               }}
             />
-          </Tabs>
-        )}
-      </PhoneProvider>
+            <Stack.Screen
+              name="add-computer"
+              options={{
+                ...nativeStackScreenOptions(palette, nativeScheme),
+                title: "Add Computer",
+              }}
+            />
+          </Stack.Protected>
+        </Stack>
+      </ThreadControlsProvider>
+    </>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <SafeAreaProvider>
+      <PhoneThemeProvider>
+        <PhonePreferencesProvider>
+          <PhoneProvider>
+            <RootNavigator />
+          </PhoneProvider>
+        </PhonePreferencesProvider>
+      </PhoneThemeProvider>
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  loading: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  loadingText: {
+    fontSize: 15,
+  },
+});

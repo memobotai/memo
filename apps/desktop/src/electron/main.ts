@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, session, shell, Tray } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, screen, session, shell, systemPreferences, Tray } from "electron";
 import path from "node:path";
 import started from "electron-squirrel-startup";
 import { registerChatApi } from "./chat-api";
@@ -209,6 +209,14 @@ app.on("second-instance", showMainWindow);
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 // Some APIs can only be used after this event occurs.
+const isAppContentUrl = (value: string) => {
+  if (!value) return false;
+  if (MAIN_WINDOW_VITE_DEV_SERVER_URL) {
+    return value.startsWith(MAIN_WINDOW_VITE_DEV_SERVER_URL);
+  }
+  return value.startsWith("file://");
+};
+
 app.on("ready", () => {
   if (!hasSingleInstanceLock) return;
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -216,8 +224,8 @@ app.on("ready", () => {
       ? "script-src 'self'"
       : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
     const connectPolicy = app.isPackaged
-      ? "connect-src 'self' http://127.0.0.1:*"
-      : "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://localhost:*";
+      ? "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*"
+      : "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://localhost:* ws://127.0.0.1:*";
     callback({
       responseHeaders: {
         ...details.responseHeaders,
@@ -227,6 +235,57 @@ app.on("ready", () => {
       },
     });
   });
+  // Voice mode records from the renderer, so allow microphone access for the
+  // app window only and deny every other permission request.
+  session.defaultSession.setPermissionCheckHandler(
+    (webContents, permission, requestingOrigin, details) => {
+      if (permission !== "media") return false;
+      if (
+        details.mediaType &&
+        details.mediaType !== "audio" &&
+        details.mediaType !== "unknown"
+      ) {
+        return false;
+      }
+      const url = webContents?.getURL() || requestingOrigin;
+      return isAppContentUrl(url);
+    },
+  );
+  session.defaultSession.setPermissionRequestHandler(
+    (webContents, permission, callback, details) => {
+      if (permission !== "media") {
+        callback(false);
+        return;
+      }
+      const mediaTypes =
+        "mediaTypes" in details && Array.isArray(details.mediaTypes)
+          ? details.mediaTypes
+          : [];
+      if (mediaTypes.length > 0 && !mediaTypes.includes("audio")) {
+        callback(false);
+        return;
+      }
+      const requestingUrl =
+        "requestingUrl" in details && typeof details.requestingUrl === "string"
+          ? details.requestingUrl
+          : webContents.getURL();
+      if (
+        !isAppContentUrl(requestingUrl) &&
+        !isAppContentUrl(webContents.getURL())
+      ) {
+        callback(false);
+        return;
+      }
+      if (process.platform === "darwin") {
+        void systemPreferences
+          .askForMediaAccess("microphone")
+          .then((granted) => callback(granted))
+          .catch(() => callback(false));
+        return;
+      }
+      callback(true);
+    },
+  );
   void ensureGatewayRunning().catch((error: unknown) => {
     console.error("Memo gateway startup failed:", error);
   });

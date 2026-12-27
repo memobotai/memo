@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
+from utils import mcp_server
+from utils.gateway.cli_runner import (
+    CLISDK,
+    has_permission_channel,
+    publish_permission_event,
+    register_permission_channel,
+)
 from utils.gateway.sdk import SDKResponseStream
 from utils.tools.computer import (
     ComputerSandboxTool,
@@ -395,6 +404,123 @@ class ComputerSandboxTests(unittest.IsolatedAsyncioTestCase):
             event for event in events if event.get("type") == "memo.tool_call.completed"
         )
         self.assertTrue(completed["tool_call"]["result"]["permission_denied"])
+
+
+class McpComputerApprovalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mcp_computer_tool_asks_once_per_task(self) -> None:
+        with (
+            patch.object(mcp_server, "_ENABLED", {"computer"}),
+            patch.object(mcp_server, "_PERMISSION_MODE", "always_ask"),
+            patch.object(mcp_server, "_ONE_TIME_APPROVAL", False),
+            patch.object(mcp_server, "_computer_session_granted", False),
+            patch.object(
+                mcp_server,
+                "_gateway_request",
+                return_value={"allowed": True},
+            ) as gateway,
+            patch.object(
+                mcp_server._computer,
+                "execute",
+                new=AsyncMock(return_value={"ok": True}),
+            ) as execute,
+            patch.dict(os.environ, {"MEMO_CLI_REQUEST_ID": "cli_test"}),
+        ):
+            first = await mcp_server._call_tool("inspect_computer_screen", {})
+            second = await mcp_server._call_tool("inspect_computer_screen", {})
+
+        self.assertEqual(first, {"ok": True})
+        self.assertEqual(second, {"ok": True})
+        gateway.assert_called_once()
+        self.assertEqual(gateway.call_args.args[0], "/v1/mcp/permission")
+        self.assertEqual(gateway.call_args.args[1]["request_id"], "cli_test")
+        self.assertEqual(execute.await_count, 2)
+
+    async def test_mcp_computer_denial_skips_execution(self) -> None:
+        with (
+            patch.object(mcp_server, "_ENABLED", {"computer"}),
+            patch.object(mcp_server, "_PERMISSION_MODE", "always_ask"),
+            patch.object(mcp_server, "_ONE_TIME_APPROVAL", False),
+            patch.object(mcp_server, "_computer_session_granted", False),
+            patch.object(
+                mcp_server,
+                "_gateway_request",
+                return_value={"allowed": False},
+            ),
+            patch.object(
+                mcp_server._computer,
+                "execute",
+                new=AsyncMock(return_value={"ok": True}),
+            ) as execute,
+            patch.dict(os.environ, {"MEMO_CLI_REQUEST_ID": "cli_test"}),
+        ):
+            result = await mcp_server._call_tool("inspect_computer_screen", {})
+
+        execute.assert_not_awaited()
+        self.assertTrue(result["permission_denied"])
+
+    async def test_mcp_computer_without_stream_does_not_ask_or_execute(self) -> None:
+        with (
+            patch.object(mcp_server, "_ENABLED", {"computer"}),
+            patch.object(mcp_server, "_PERMISSION_MODE", "always_ask"),
+            patch.object(mcp_server, "_ONE_TIME_APPROVAL", False),
+            patch.object(mcp_server, "_computer_session_granted", False),
+            patch.object(mcp_server, "_gateway_request") as gateway,
+            patch.object(
+                mcp_server._computer,
+                "execute",
+                new=AsyncMock(return_value={"ok": True}),
+            ) as execute,
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop("MEMO_CLI_REQUEST_ID", None)
+            result = await mcp_server._call_tool("inspect_computer_screen", {})
+
+        gateway.assert_not_called()
+        execute.assert_not_awaited()
+        self.assertTrue(result["permission_denied"])
+
+    async def test_mcp_computer_full_access_skips_prompt(self) -> None:
+        with (
+            patch.object(mcp_server, "_ENABLED", {"computer"}),
+            patch.object(mcp_server, "_PERMISSION_MODE", "full_access"),
+            patch.object(mcp_server, "_ONE_TIME_APPROVAL", False),
+            patch.object(mcp_server, "_computer_session_granted", False),
+            patch.object(mcp_server, "_gateway_request") as gateway,
+            patch.object(
+                mcp_server._computer,
+                "execute",
+                new=AsyncMock(return_value={"ok": True}),
+            ) as execute,
+        ):
+            result = await mcp_server._call_tool("inspect_computer_screen", {})
+
+        gateway.assert_not_called()
+        execute.assert_awaited_once()
+        self.assertEqual(result, {"ok": True})
+
+    async def test_cli_stream_yields_permission_requests_promptly(self) -> None:
+        channel = "cli_test_stream"
+        queue = register_permission_channel(channel)
+        sdk = CLISDK("opencode", "test", interactive_permissions=True)
+
+        async def events():
+            yield {"type": "response.output_text.delta", "delta": "hello"}
+            await asyncio.sleep(30)
+
+        stream = sdk._permission_stream(events(), channel, queue)
+        first = await asyncio.wait_for(stream.__anext__(), 1)
+        self.assertEqual(first["delta"], "hello")
+        publish_permission_event(
+            channel,
+            {
+                "type": "memo.permission.requested",
+                "permission": {"id": "perm_test"},
+            },
+        )
+        event = await asyncio.wait_for(stream.__anext__(), 1)
+        self.assertEqual(event["permission"]["id"], "perm_test")
+        await stream.aclose()
+        self.assertFalse(has_permission_channel(channel))
 
 
 if __name__ == "__main__":

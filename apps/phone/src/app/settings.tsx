@@ -1,296 +1,1049 @@
+import { Host, Picker } from "@expo/ui";
+import { Stack, router } from "expo-router";
 import {
+  Activity,
+  AppWindow,
+  Bot,
+  Check,
+  Coffee,
+  Laptop,
+  Moon,
+  Palette,
+  Plus,
+  RefreshCw,
+  Server,
+  Snowflake,
+  Sun,
+  Sunrise,
+  Trash2,
+} from "lucide-react-native";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
-  TextInput,
   View,
-  useColorScheme,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useState } from "react";
+import { clearAllChatHistory } from "@/src/chat-history";
+import { gatewayJson } from "@/src/gateway-api";
+import type { SystemHealth } from "@/src/gateway-types";
+import { hapticSelection, hapticSuccess } from "@/src/haptics";
 import {
-  ChevronRight,
-  KeyRound,
-  Link2,
-  Link2Off,
-  RefreshCw,
-  Server,
-  Smartphone,
-} from "lucide-react-native";
-import { usePhone } from "@/src/providers/phone-provider";
-import { colors, displayFont } from "@/src/theme";
+  usePhonePreferences,
+  type ChatTextSize,
+} from "@/src/providers/phone-preferences";
+import {
+  usePhone,
+  type PhoneComputer,
+} from "@/src/providers/phone-provider";
+import { nativeHeaderStyle } from "@/src/theme";
+import { usePhoneTheme } from "@/src/theme-provider";
+
+const THEME_OPTIONS = [
+  {
+    id: "system",
+    label: "System",
+    description: "Match your phone’s appearance",
+    icon: Laptop,
+  },
+  {
+    id: "light",
+    label: "Light",
+    description: "Use the light theme",
+    icon: Sun,
+  },
+  {
+    id: "dark",
+    label: "Dark",
+    description: "Use the dark theme",
+    icon: Moon,
+  },
+  {
+    id: "catppuccin",
+    label: "Catppuccin",
+    description: "Mocha in dark mode · Latte in light mode",
+    icon: Palette,
+  },
+  {
+    id: "tokyonight",
+    label: "TokyoNight",
+    description: "Night in dark mode · Day in light mode",
+    icon: Moon,
+  },
+  {
+    id: "nord",
+    label: "Nord",
+    description: "Nord Dark in dark mode · Nord Light in light mode",
+    icon: Snowflake,
+  },
+  {
+    id: "gruvbox",
+    label: "Gruvbox",
+    description: "Gruvbox Dark in dark mode · Gruvbox Light in light mode",
+    icon: Coffee,
+  },
+  {
+    id: "solarized",
+    label: "Solarized",
+    description: "Solarized Dark in dark mode · Solarized Light in light mode",
+    icon: Sunrise,
+  },
+] as const;
+
+function statusLabel(status: string) {
+  if (status === "online") return "Connected";
+  if (status === "checking") return "Connecting…";
+  return "Offline";
+}
 
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
-  const scheme = useColorScheme();
-  const palette = colors[scheme === "dark" ? "dark" : "light"];
-  const { gatewayUrl, gatewayStatus, activeAgent, activeModel, refresh, paired, pairWithCode, unpair } =
-    usePhone();
-  const [code, setCode] = useState("");
-  const [pairing, setPairing] = useState(false);
-  const [pairError, setPairError] = useState("");
+  const { palette, nativeScheme, preference, setPreference } =
+    usePhoneTheme();
+  const {
+    chatTextSize,
+    setChatTextSize,
+    hapticsEnabled,
+    setHapticsEnabledPreference,
+    showTimestamps,
+    setShowTimestamps,
+  } = usePhonePreferences();
+  const {
+    gatewayUrl,
+    computers,
+    activeComputer,
+    computerStatuses,
+    agents,
+    models,
+    activeAgent,
+    activeModel,
+    selectAgent,
+    selectModel,
+    selectComputer,
+    removeComputer,
+    refresh,
+  } = usePhone();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [health, setHealth] = useState<SystemHealth | null>(null);
+  const [healthError, setHealthError] = useState("");
+  const [healthLoading, setHealthLoading] = useState(true);
 
-  const submitCode = async () => {
-    const trimmed = code.trim();
-    if (!trimmed || pairing) return;
-    setPairing(true);
-    setPairError("");
+  const loadHealth = useCallback(async () => {
     try {
-      await pairWithCode(trimmed);
-      setCode("");
+      const payload = await gatewayJson<SystemHealth>(
+        gatewayUrl,
+        "/health/readiness",
+      );
+      setHealth(payload);
+      setHealthError("");
     } catch (reason) {
-      setPairError(
-        reason instanceof Error ? reason.message : "Could not pair.",
+      setHealth(null);
+      setHealthError(
+        reason instanceof Error
+          ? reason.message
+          : "Could not load system health.",
       );
     } finally {
-      setPairing(false);
+      setHealthLoading(false);
+    }
+  }, [gatewayUrl]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void loadHealth();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [loadHealth]);
+
+  const refreshConnection = async () => {
+    if (busy) return;
+    setBusy("refresh");
+    setHealthLoading(true);
+    try {
+      await Promise.all([refresh(), loadHealth()]);
+    } finally {
+      setBusy(null);
     }
   };
 
-  const removePairing = async () => {
-    setPairing(true);
-    setPairError("");
+  const removePairing = async (computerId: string) => {
+    if (busy) return;
+    setBusy(`remove:${computerId}`);
     try {
-      await unpair();
+      await removeComputer(computerId);
     } catch (reason) {
-      setPairError(
-        reason instanceof Error ? reason.message : "Could not unpair.",
+      Alert.alert(
+        "Could not remove computer",
+        reason instanceof Error ? reason.message : "Try again.",
       );
     } finally {
-      setPairing(false);
+      setBusy(null);
     }
+  };
+
+  const confirmRemove = (computer: PhoneComputer) => {
+    if (busy) return;
+    Alert.alert(
+      `Remove ${computer.name}?`,
+      "You will need to scan a new QR code to connect to this computer again.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => void removePairing(computer.id),
+        },
+      ],
+    );
+  };
+
+  const chooseComputer = (computer: PhoneComputer) => {
+    if (busy || computer.id === activeComputer?.id) return;
+    hapticSelection();
+    void selectComputer(computer.id);
+  };
+
+  const clearHistory = async () => {
+    if (busy) return;
+    setBusy("clear-history");
+    try {
+      await clearAllChatHistory(gatewayUrl);
+      hapticSuccess();
+      Alert.alert(
+        "Chat history cleared",
+        "Saved chats were removed from the selected computer and this phone.",
+      );
+    } catch (reason) {
+      Alert.alert(
+        "Could not clear chat history",
+        reason instanceof Error ? reason.message : "Try again.",
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const confirmClearHistory = () => {
+    if (busy) return;
+    Alert.alert(
+      "Clear all chat history?",
+      "This deletes saved chats on the selected computer for all agents, and old phone copies.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Clear",
+          style: "destructive",
+          onPress: () => void clearHistory(),
+        },
+      ],
+    );
   };
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: palette.background }}
-      contentContainerStyle={{
-        paddingTop: insets.top + 12,
-        paddingHorizontal: 12,
-        paddingBottom: insets.bottom + 24,
-      }}
-    >
-      <View style={styles.heading}>
-        <Text style={[styles.eyebrow, { color: palette.mutedForeground }]}>
-          SYSTEM
+    <>
+      <Stack.Screen
+        options={{
+          title: "",
+          headerStyle: nativeHeaderStyle(palette),
+          contentStyle: { backgroundColor: palette.background },
+        }}
+      />
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        style={[styles.root, { backgroundColor: palette.background }]}
+        contentContainerStyle={{
+          paddingHorizontal: 16,
+          paddingBottom: insets.bottom + 32,
+        }}
+      >
+        <Text style={[styles.largeTitle, { color: palette.foreground }]}>
+          Settings
         </Text>
-        <Text style={[styles.title, { color: palette.foreground, fontFamily: displayFont }]}>Settings</Text>
-      </View>
 
-      <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
-        CONNECTION
-      </Text>
-      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
-            <Server size={16} color={palette.bubbleUser} />
-          </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: palette.foreground }]}>Memo gateway</Text>
-            <Text numberOfLines={1} style={[styles.rowDetail, { color: palette.mutedForeground }]}>
-              {gatewayUrl}
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          COMPUTERS
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          {computers.map((computer, index) => {
+            const status = computerStatuses[computer.id] ?? "checking";
+            const selected = computer.id === activeComputer?.id;
+            const statusColor =
+              status === "online"
+                ? palette.success
+                : palette.mutedForeground;
+            return (
+              <View key={computer.id}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Use ${computer.name}`}
+                  disabled={busy !== null}
+                  onPress={() => chooseComputer(computer)}
+                  style={({ pressed }) => [
+                    styles.computerRow,
+                    {
+                      backgroundColor: pressed
+                        ? palette.groupedBackground
+                        : "transparent",
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.iconCircle,
+                      { backgroundColor: palette.brandSoft },
+                    ]}
+                  >
+                    <Laptop size={19} color={palette.brand} strokeWidth={2} />
+                  </View>
+                  <View style={styles.computerText}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.rowLabel, { color: palette.foreground }]}
+                    >
+                      {computer.name}
+                    </Text>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.rowSubtitle,
+                        { color: palette.mutedForeground },
+                      ]}
+                    >
+                      <Text style={{ color: statusColor }}>
+                        {statusLabel(status)}
+                      </Text>
+                      {` · ${computer.gatewayUrl}`}
+                    </Text>
+                  </View>
+                  {selected ? (
+                    <Check
+                      size={18}
+                      color={palette.brand}
+                      strokeWidth={2.4}
+                    />
+                  ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove ${computer.name}`}
+                    disabled={busy !== null}
+                    hitSlop={10}
+                    onPress={() => confirmRemove(computer)}
+                    style={styles.trashButton}
+                  >
+                    <Trash2
+                      size={18}
+                      color={palette.destructive}
+                      strokeWidth={2}
+                    />
+                  </Pressable>
+                </Pressable>
+                {index < computers.length - 1 ||
+                computers.length > 0 ? (
+                  <View
+                    style={[
+                      styles.separator,
+                      styles.iconSeparator,
+                      { backgroundColor: palette.border },
+                    ]}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Add Computer"
+            disabled={busy !== null}
+            onPress={() => router.push("/add-computer")}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <Plus size={20} color={palette.brand} strokeWidth={2.2} />
+            </View>
+            <Text style={[styles.actionLabel, { color: palette.brand }]}>
+              Add Computer
             </Text>
+          </Pressable>
+          <View
+            style={[
+              styles.separator,
+              styles.iconSeparator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Refresh Connection"
+            disabled={busy !== null}
+            onPress={() => void refreshConnection()}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <RefreshCw
+                size={18}
+                color={palette.brand}
+                strokeWidth={2.1}
+              />
+            </View>
+            <Text style={[styles.actionLabel, { color: palette.brand }]}>
+              {busy === "refresh"
+                ? "Refreshing…"
+                : "Refresh Connection"}
+            </Text>
+          </Pressable>
+        </View>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Memo can stay connected to more than one computer. Tap a computer to
+          switch. Chats use the selected computer.
+        </Text>
+
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          SYSTEM HEALTH
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <View style={styles.settingRow}>
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <Activity size={18} color={palette.brand} strokeWidth={2} />
+            </View>
+            <View style={styles.computerText}>
+              <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+                Gateway
+              </Text>
+              <Text
+                style={[styles.rowSubtitle, { color: palette.mutedForeground }]}
+              >
+                {healthLoading
+                  ? "Checking…"
+                  : health
+                    ? `${health.gateway?.status ?? health.status}${
+                        health.gateway?.api_version
+                          ? ` · API v${health.gateway.api_version}`
+                          : ""
+                      }`
+                    : healthError || "Unavailable"}
+              </Text>
+            </View>
+          </View>
+          <View
+            style={[styles.separator, { backgroundColor: palette.border }]}
+          />
+          <View style={styles.settingRow}>
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <Bot size={18} color={palette.brand} strokeWidth={2} />
+            </View>
+            <View style={styles.computerText}>
+              <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+                Model provider
+              </Text>
+              <Text
+                style={[styles.rowSubtitle, { color: palette.mutedForeground }]}
+              >
+                {healthLoading
+                  ? "Checking…"
+                  : health?.provider
+                    ? `${health.provider.id ?? "Provider"} · ${
+                        health.provider.status ?? "unknown"
+                      }${health.provider.message ? ` — ${health.provider.message}` : ""}`
+                    : healthError || "Unavailable"}
+              </Text>
+            </View>
+          </View>
+        </View>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Readiness comes from the gateway on the selected computer. API keys
+          are managed on the desktop only.
+        </Text>
+
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          AGENTS & CONNECTIONS
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="AI Agents"
+            onPress={() => {
+              hapticSelection();
+              router.push("/runtimes");
+            }}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <Bot size={18} color={palette.brand} strokeWidth={2} />
+            </View>
+            <View style={styles.computerText}>
+              <Text style={[styles.actionLabel, { color: palette.foreground }]}>
+                AI Agents
+              </Text>
+              <Text
+                style={[styles.rowSubtitle, { color: palette.mutedForeground }]}
+              >
+                Installed coding runtimes and model support
+              </Text>
+            </View>
+          </Pressable>
+          <View
+            style={[
+              styles.separator,
+              styles.iconSeparator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="MCP Servers"
+            onPress={() => {
+              hapticSelection();
+              router.push("/mcp-servers");
+            }}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <Server size={18} color={palette.brand} strokeWidth={2} />
+            </View>
+            <View style={styles.computerText}>
+              <Text style={[styles.actionLabel, { color: palette.foreground }]}>
+                MCP Servers
+              </Text>
+              <Text
+                style={[styles.rowSubtitle, { color: palette.mutedForeground }]}
+              >
+                Custom local and remote tool servers
+              </Text>
+            </View>
+          </Pressable>
+          <View
+            style={[
+              styles.separator,
+              styles.iconSeparator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="App Connections"
+            onPress={() => {
+              hapticSelection();
+              router.push("/connections");
+            }}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.iconCircle,
+                { backgroundColor: palette.brandSoft },
+              ]}
+            >
+              <AppWindow size={18} color={palette.brand} strokeWidth={2} />
+            </View>
+            <View style={styles.computerText}>
+              <Text style={[styles.actionLabel, { color: palette.foreground }]}>
+                App Connections
+              </Text>
+              <Text
+                style={[styles.rowSubtitle, { color: palette.mutedForeground }]}
+              >
+                Connect accounts for agent app tools
+              </Text>
+            </View>
+          </Pressable>
+        </View>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Long press an agent in the Agents list to edit, duplicate, pin,
+          delete, or make it Chief of Staff.
+        </Text>
+
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          CHAT
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <View style={styles.settingRow}>
+            <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+              Agent
+            </Text>
+            <View style={styles.spacer} />
+            <Host
+              matchContents
+              colorScheme={nativeScheme}
+              seedColor={palette.brand}
+            >
+              <Picker
+                selectedValue={activeAgent.id}
+                onValueChange={(value) => selectAgent(String(value))}
+                appearance="menu"
+                accessibilityLabel="Agent"
+              >
+                {agents.map((agent) => (
+                  <Picker.Item
+                    key={agent.id}
+                    label={agent.name}
+                    value={agent.id}
+                  />
+                ))}
+              </Picker>
+            </Host>
           </View>
           <View
             style={[
-              styles.statusDot,
-              {
-                backgroundColor:
-                  gatewayStatus === "online" ? "#55a67a" : palette.mutedForeground,
-              },
+              styles.separator,
+              { backgroundColor: palette.border },
             ]}
           />
-        </View>
-        <Pressable
-          onPress={() => void refresh()}
-          style={[styles.actionRow, { borderTopColor: palette.border }]}
-        >
-          <RefreshCw size={16} color={palette.bubbleUser} />
-          <Text style={[styles.actionText, { color: palette.foreground }]}>Refresh connection</Text>
-          <ChevronRight size={16} color={palette.bubbleUser} />
-        </Pressable>
-      </View>
-
-      <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>
-        PAIRING
-      </Text>
-      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <View style={styles.row}>
-          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
-            <KeyRound size={16} color={palette.bubbleUser} />
+          <View style={styles.settingRow}>
+            <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+              Model
+            </Text>
+            <View style={styles.spacer} />
+            <Host
+              matchContents
+              colorScheme={nativeScheme}
+              seedColor={palette.brand}
+            >
+              <Picker
+                selectedValue={activeModel}
+                onValueChange={(value) => selectModel(String(value))}
+                appearance="menu"
+                accessibilityLabel="Model"
+              >
+                {models.map((model) => (
+                  <Picker.Item key={model} label={model} value={model} />
+                ))}
+              </Picker>
+            </Host>
           </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: palette.foreground }]}>
-              {paired ? "Paired with this gateway" : "Not paired"}
+          <View
+            style={[
+              styles.separator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <View style={styles.settingRow}>
+            <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+              Text Size
             </Text>
-            <Text style={[styles.rowDetail, { color: palette.mutedForeground }]}>
-              {paired
-                ? "This device is authorized."
-                : "Enter the one-time code from Memo → Settings → Devices."}
-            </Text>
+            <View style={styles.spacer} />
+            <Host
+              matchContents
+              colorScheme={nativeScheme}
+              seedColor={palette.brand}
+            >
+              <Picker
+                selectedValue={chatTextSize}
+                onValueChange={(value) => {
+                  hapticSelection();
+                  setChatTextSize(String(value) as ChatTextSize);
+                }}
+                appearance="menu"
+                accessibilityLabel="Text Size"
+              >
+                <Picker.Item label="Small" value="small" />
+                <Picker.Item label="Medium" value="medium" />
+                <Picker.Item label="Large" value="large" />
+              </Picker>
+            </Host>
           </View>
-        </View>
-        {paired ? (
-          <Pressable
-            onPress={() => void removePairing()}
-            disabled={pairing}
-            style={[styles.actionRow, { borderTopColor: palette.border }]}
-          >
-            <Link2Off size={16} color={palette.bubbleUser} />
-            <Text style={[styles.actionText, { color: palette.foreground }]}>
-              Unpair this device
+          <View
+            style={[
+              styles.separator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <View style={styles.settingRow}>
+            <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+              Show Timestamps
             </Text>
-          </Pressable>
-        ) : (
-          <View style={[styles.pairForm, { borderTopColor: palette.border }]}>
-            <TextInput
-              value={code}
-              onChangeText={setCode}
-              placeholder="Pairing code"
-              placeholderTextColor={palette.mutedForeground}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              editable={!pairing}
-              style={[
-                styles.codeInput,
-                {
-                  color: palette.foreground,
-                  borderColor: palette.border,
-                  backgroundColor: palette.background,
-                },
-              ]}
+            <View style={styles.spacer} />
+            <Switch
+              value={showTimestamps}
+              onValueChange={(value) => {
+                hapticSelection();
+                setShowTimestamps(value);
+              }}
+              trackColor={{ false: palette.secondary, true: palette.brand }}
+              thumbColor={palette.brandForeground}
+              ios_backgroundColor={palette.secondary}
+              accessibilityLabel="Show Timestamps"
             />
-            <Pressable
-              onPress={() => void submitCode()}
-              disabled={pairing || !code.trim()}
+          </View>
+          <View
+            style={[
+              styles.separator,
+              { backgroundColor: palette.border },
+            ]}
+          />
+          <View style={styles.settingRow}>
+            <Text style={[styles.rowLabel, { color: palette.foreground }]}>
+              Haptic Feedback
+            </Text>
+            <View style={styles.spacer} />
+            <Switch
+              value={hapticsEnabled}
+              onValueChange={(value) => {
+                setHapticsEnabledPreference(value);
+                if (value) hapticSelection();
+              }}
+              trackColor={{ false: palette.secondary, true: palette.brand }}
+              thumbColor={palette.brandForeground}
+              ios_backgroundColor={palette.secondary}
+              accessibilityLabel="Haptic Feedback"
+            />
+          </View>
+        </View>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Choose the agent, model, and chat display options.
+        </Text>
+
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          CHAT HISTORY
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Clear Computer Chat History"
+            disabled={busy !== null}
+            onPress={confirmClearHistory}
+            style={({ pressed }) => [
+              styles.actionRow,
+              {
+                backgroundColor: pressed
+                  ? palette.groupedBackground
+                  : "transparent",
+              },
+            ]}
+          >
+            <View
               style={[
-                styles.pairButton,
-                {
-                  backgroundColor:
-                    pairing || !code.trim()
-                      ? palette.mutedForeground
-                      : palette.bubbleUser,
-                },
+                styles.iconCircle,
+                { backgroundColor: palette.secondary },
               ]}
             >
-              <Link2 size={16} color={palette.card} />
-              <Text style={[styles.pairButtonText, { color: palette.card }]}>
-                {pairing ? "Pairing…" : "Pair"}
-              </Text>
-            </Pressable>
-            {pairError ? (
-              <Text style={[styles.pairError, { color: "#c0453e" }]}>
-                {pairError}
-              </Text>
-            ) : null}
-          </View>
-        )}
-      </View>
+              <Trash2 size={18} color={palette.destructive} strokeWidth={2} />
+            </View>
+            <Text style={[styles.actionLabel, { color: palette.destructive }]}>
+              {busy === "clear-history"
+                ? "Clearing…"
+                : "Clear Computer Chat History"}
+            </Text>
+          </Pressable>
+        </View>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Saved chats stay on the selected computer and are shared with the
+          desktop app. Clearing removes them for all agents on that computer.
+        </Text>
 
-      <Text style={[styles.sectionLabel, { color: palette.mutedForeground }]}>ACTIVE SESSION</Text>
-      <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
-        <View style={[styles.summaryRow, { borderBottomColor: palette.border }]}>
-          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
-            <Smartphone size={16} color={palette.bubbleUser} />
-          </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: palette.foreground }]}>Agent</Text>
-            <Text style={[styles.rowDetail, { color: palette.mutedForeground }]}>
-              {activeAgent.name}
-            </Text>
-          </View>
+        <Text
+          style={[styles.sectionHeader, { color: palette.mutedForeground }]}
+        >
+          APPEARANCE
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+            },
+          ]}
+        >
+          {THEME_OPTIONS.map((choice, index) => {
+            const Icon = choice.icon;
+            const selected = preference === choice.id;
+            return (
+              <View key={choice.id}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={choice.label}
+                  onPress={() => {
+                    if (!selected) {
+                      hapticSelection();
+                      setPreference(choice.id);
+                    }
+                  }}
+                  style={({ pressed }) => [
+                    styles.computerRow,
+                    {
+                      backgroundColor: pressed
+                        ? palette.groupedBackground
+                        : "transparent",
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.iconCircle,
+                      { backgroundColor: palette.brandSoft },
+                    ]}
+                  >
+                    <Icon size={18} color={palette.brand} strokeWidth={2} />
+                  </View>
+                  <View style={styles.computerText}>
+                    <Text
+                      style={[styles.rowLabel, { color: palette.foreground }]}
+                    >
+                      {choice.label}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.rowSubtitle,
+                        { color: palette.mutedForeground },
+                      ]}
+                    >
+                      {choice.description}
+                    </Text>
+                  </View>
+                  {selected ? (
+                    <Check
+                      size={18}
+                      color={palette.brand}
+                      strokeWidth={2.4}
+                    />
+                  ) : null}
+                </Pressable>
+                {index < THEME_OPTIONS.length - 1 ? (
+                  <View
+                    style={[
+                      styles.separator,
+                      styles.iconSeparator,
+                      { backgroundColor: palette.border },
+                    ]}
+                  />
+                ) : null}
+              </View>
+            );
+          })}
         </View>
-        <View style={styles.summaryRow}>
-          <View style={[styles.iconBox, { backgroundColor: palette.bubbleAssistant }]}>
-            <Server size={16} color={palette.bubbleUser} />
-          </View>
-          <View style={styles.rowCopy}>
-            <Text style={[styles.rowTitle, { color: palette.foreground }]}>Model</Text>
-            <Text numberOfLines={1} style={[styles.rowDetail, { color: palette.mutedForeground }]}>
-              {activeModel}
-            </Text>
-          </View>
-        </View>
-      </View>
-    </ScrollView>
+        <Text
+          style={[styles.footerText, { color: palette.mutedForeground }]}
+        >
+          Choose a color theme. Your choice is saved on this phone.
+        </Text>
+      </ScrollView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  heading: { paddingHorizontal: 6, paddingBottom: 18 },
-  eyebrow: { fontSize: 9, fontWeight: "800", letterSpacing: 1.8 },
-  title: { marginTop: 3, fontSize: 26, fontWeight: "500", letterSpacing: -0.3 },
-  sectionLabel: {
-    marginBottom: 7,
-    paddingHorizontal: 6,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
+  root: {
+    flex: 1,
+  },
+  largeTitle: {
+    fontSize: 34,
+    fontWeight: "700",
+    letterSpacing: 0.2,
+    paddingTop: 2,
+    paddingBottom: 18,
+  },
+  sectionHeader: {
+    fontSize: 12,
+    fontWeight: "600",
+    letterSpacing: 0.6,
+    paddingHorizontal: 4,
+    paddingBottom: 7,
   },
   card: {
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderRadius: 12,
-    marginBottom: 22,
     overflow: "hidden",
   },
-  row: {
-    minHeight: 66,
+  computerRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
+    gap: 12,
+    minHeight: 58,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
-  iconBox: {
-    width: 32,
-    height: 32,
+  iconCircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 16,
   },
-  rowCopy: { flex: 1 },
-  rowTitle: { fontSize: 14, fontWeight: "700" },
-  rowDetail: { marginTop: 3, fontSize: 11 },
-  statusDot: { width: 8, height: 8, borderRadius: 999 },
+  computerText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  rowLabel: {
+    fontSize: 17,
+    fontWeight: "500",
+    letterSpacing: -0.2,
+  },
+  rowSubtitle: {
+    marginTop: 2,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  trashButton: {
+    width: 26,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   actionRow: {
-    height: 48,
     flexDirection: "row",
     alignItems: "center",
-    gap: 9,
-    borderTopWidth: 1,
-    paddingHorizontal: 12,
+    gap: 12,
+    minHeight: 52,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
   },
-  actionText: { flex: 1, fontSize: 13, fontWeight: "700" },
-  pairForm: {
-    borderTopWidth: 1,
-    padding: 12,
+  actionLabel: {
+    fontSize: 17,
+    fontWeight: "500",
+    letterSpacing: -0.2,
+  },
+  settingRow: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 8,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
   },
-  codeInput: {
-    height: 44,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    fontSize: 15,
-    letterSpacing: 2,
-    textAlign: "center",
+  spacer: {
+    flex: 1,
   },
-  pairButton: {
-    height: 42,
-    borderRadius: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 7,
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 14,
   },
-  pairButtonText: { fontSize: 13, fontWeight: "800" },
-  pairError: { fontSize: 11, fontWeight: "600" },
-  summaryRow: {
-    minHeight: 62,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    borderBottomWidth: 1,
-    paddingHorizontal: 12,
+  iconSeparator: {
+    marginLeft: 62,
+  },
+  footerText: {
+    marginTop: 8,
+    marginBottom: 22,
+    paddingHorizontal: 4,
+    fontSize: 13,
+    lineHeight: 18,
   },
 });

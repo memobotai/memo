@@ -22,12 +22,49 @@ import {
   getComposioKey,
   getComposioUserId,
   getComputerSettings,
+  getGeminiKey,
   getResourceMode,
   getWorkspacePath,
 } from "./settings-store";
 
-const DESKTOP_GATEWAY_PORT = process.env.MEMO_DESKTOP_GATEWAY_PORT ?? "4010";
+export const DESKTOP_GATEWAY_PORT = process.env.MEMO_DESKTOP_GATEWAY_PORT ?? "4010";
 export const GATEWAY_BASE_URL = `http://127.0.0.1:${DESKTOP_GATEWAY_PORT}`;
+
+function isPrivateIPv4(address: string) {
+  const octets = address.split(".").map(Number);
+  if (octets.length !== 4 || octets.some((octet) => !Number.isInteger(octet))) {
+    return false;
+  }
+  const [first, second] = octets;
+  return (
+    first === 10 ||
+    (first === 192 && second === 168) ||
+    (first === 172 && second >= 16 && second <= 31)
+  );
+}
+
+/** The gateway address on the local network, which a phone can reach. */
+export function getLanGatewayOrigin() {
+  const candidates: Array<{ address: string; priority: number }> = [];
+  for (const [name, entries] of Object.entries(os.networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family !== "IPv4" || entry.internal) continue;
+      if (entry.address.startsWith("169.254.")) continue;
+      if (/^(docker|podman|veth|br-|virbr|tun|tap|utun|wg)/i.test(name)) continue;
+      const privatePriority = isPrivateIPv4(entry.address) ? 0 : 2;
+      const interfacePriority = /^(wl|en|eth)/i.test(name) ? 0 : 1;
+      candidates.push({
+        address: entry.address,
+        priority: privatePriority + interfacePriority,
+      });
+    }
+  }
+  candidates.sort((left, right) => left.priority - right.priority);
+  const address = candidates[0]?.address;
+  return address
+    ? `http://${address}:${DESKTOP_GATEWAY_PORT}`
+    : GATEWAY_BASE_URL;
+}
 
 const GATEWAY_TOKEN_FILE = path.join(os.homedir(), ".memo", "gateway-token");
 
@@ -134,6 +171,7 @@ function findMemoRoot() {
     process.env.MEMO_GATEWAY_ROOT,
     process.cwd(),
     app.getAppPath(),
+    path.join(app.getPath("home"), ".memo", "app"),
   ].filter((candidate): candidate is string => Boolean(candidate));
 
   for (const candidate of candidates) {
@@ -285,7 +323,8 @@ async function startGateway() {
     env: {
       ...process.env,
       ...resourceEnvironment(),
-      GATEWAY_HOST: "127.0.0.1",
+      // Bind on the LAN so a paired phone can reach the gateway.
+      GATEWAY_HOST: "0.0.0.0",
       GATEWAY_PORT: DESKTOP_GATEWAY_PORT,
       MEMO_GATEWAY_TOKEN: getGatewayToken(),
       MEMO_SANDBOX_ROOT:
@@ -313,7 +352,17 @@ async function startGateway() {
       MEMO_CUA_TOKEN: getComputerSettings("local_vm").token,
       MEMO_VPS_CUA_ENDPOINT: getComputerSettings("vps").endpoint,
       MEMO_VPS_CUA_TOKEN: getComputerSettings("vps").token,
-      GOOGLE_API_KEY: process.env.GOOGLE_API_KEY,
+      GOOGLE_API_KEY:
+        getGeminiKey() ||
+        process.env.GOOGLE_API_KEY ||
+        process.env.GEMINI_API_KEY,
+      GEMINI_API_KEY:
+        getGeminiKey() ||
+        process.env.GEMINI_API_KEY ||
+        process.env.GOOGLE_API_KEY,
+      ...(process.env.GEMINI_LIVE_MODEL
+        ? { GEMINI_LIVE_MODEL: process.env.GEMINI_LIVE_MODEL }
+        : {}),
     },
     windowsHide: true,
     stdio: ["ignore", "ignore", "pipe"],

@@ -7,10 +7,12 @@ local speech run through the Python gateway.
 
 ## Install
 
-Memo installs into `~/.memo/app` as a managed clone of this repository. Git must
-already be installed. The installers add `uv` and `pnpm` when they are missing,
-install the locked dependencies, and add the `memo` command to your user PATH.
-The desktop application is not built during installation.
+Memo keeps its source checkout in `~/.memo/app` as a managed clone of this
+repository. Git must already be installed. Release builds compile the desktop
+application, and the installers download that compiled desktop app from GitHub
+Releases into `~/.memo/bin`. The installers also add `uv` and `pnpm` when they
+are missing, install the locked dependencies, and add the `memo` command to your
+user PATH.
 
 ### Windows
 
@@ -21,9 +23,9 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 Open a new terminal after installation and run `memo`, or launch Memo from the
-Windows Start menu. The first Start menu launch or `memo desktop` command builds
-the Electron application; later launches reuse that build. Closing its window
-keeps Memo running in the system tray; use the tray menu to reopen or quit it.
+Windows Start menu. The Start menu shortcut opens the installed desktop app.
+Closing its window keeps Memo running in the system tray; use the tray menu to
+reopen or quit it.
 Memo also appears in Windows Installed Apps. Remove it there or run
 `memo uninstall` from a terminal.
 
@@ -35,19 +37,21 @@ Download `scripts/install.sh` from the GitHub repository's `main` branch, then r
 sh install.sh
 ```
 
-The launcher is written to `~/.memo/bin/memo` and added to the shell PATH. Run
-`memo desktop` to build and launch Electron. That command adds Memo to the Linux
-application menu or `~/Applications` on macOS after a successful build.
+The launcher is written to `~/.memo/bin/memo` and added to the shell PATH. The
+compiled desktop app is installed in `~/.memo/bin/Memo-<platform>-<arch>`. Run
+`memo desktop` to launch it. That command adds Memo to the Linux application
+menu or `~/Applications` on macOS.
 
-The desktop build is cached. `memo desktop` rebuilds it only when the managed
-source revision changes.
+When the latest GitHub Release changes, `memo desktop` downloads the new
+compiled desktop app into `~/.memo/bin`.
 
 ## Updates
 
 Memo desktop checks the official `main` branch after launch and every four hours. When
 an update is available, it fast-forwards `~/.memo/app`, refreshes dependencies,
-rebuilds the installed desktop application and launcher, and restarts. Updates stop when
-the managed checkout has local modifications so user work is never overwritten.
+downloads the latest compiled desktop app from GitHub Releases, and restarts.
+Updates stop when the managed checkout has local modifications so user work is
+never overwritten.
 
 Use **Settings → Updates** to check manually and install an update from the
 desktop app. From a terminal, use `memo update --check` to check without making
@@ -104,6 +108,10 @@ node --test scripts/tests/*.test.mjs
 Chat history and settings are stored under the platform Electron user-data
 directory. The managed application source and its virtual environment live
 under `~/.memo/app`.
+
+## Credits
+
+Memo includes code and ideas from [OpenMausBot](https://github.com/milind-soni/OpenMausBot).
 
 ## License
 

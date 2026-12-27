@@ -9,8 +9,11 @@ same file. ``MEMO_GATEWAY_TOKEN`` always wins when set.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -19,6 +22,9 @@ from typing import Any
 TOKEN_ENV = "MEMO_GATEWAY_TOKEN"
 TOKEN_FILENAME = "gateway-token"
 PAIRING_FILENAME = "pairing-code"
+DEVICES_FILENAME = "paired-devices.json"
+DEVICE_NAME_MAX_LENGTH = 80
+DEVICE_PLATFORMS = {"ios", "android", "web", "macos", "windows", "linux"}
 PAIRING_TTL_SECONDS = 300
 PAIRING_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 OPEN_PATHS = {"/health/liveliness", "/v1/pair"}
@@ -54,6 +60,150 @@ def pairing_file_path() -> Path:
     return Path.home() / ".memo" / PAIRING_FILENAME
 
 
+def paired_devices_file_path() -> Path:
+    return Path.home() / ".memo" / DEVICES_FILENAME
+
+
+def _device_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _clean_device_platform(value: object) -> str:
+    if not isinstance(value, str):
+        return "unknown"
+    platform = value.strip().lower()
+    if not platform:
+        return "unknown"
+    if platform in DEVICE_PLATFORMS:
+        return platform
+    return re.sub(r"[^a-z0-9_-]", "", platform)[:24] or "unknown"
+
+
+def _clean_device_name(value: object, platform: str) -> str:
+    if isinstance(value, str):
+        cleaned = "".join(
+            char for char in value if char.isprintable()
+        ).strip()
+        if cleaned:
+            return cleaned[:DEVICE_NAME_MAX_LENGTH]
+    defaults = {
+        "ios": "iPhone",
+        "android": "Android phone",
+        "web": "Phone",
+    }
+    return defaults.get(platform, "Phone")
+
+
+def _load_paired_devices() -> list[dict[str, Any]]:
+    path = paired_devices_file_path()
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+    items = (
+        payload.get("devices")
+        if isinstance(payload, dict)
+        else payload if isinstance(payload, list) else None
+    )
+    if not isinstance(items, list):
+        return []
+    devices: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        device_id = item.get("id")
+        token_hash = item.get("token_hash")
+        if not isinstance(device_id, str) or not device_id:
+            continue
+        if not isinstance(token_hash, str) or not token_hash:
+            continue
+        platform = _clean_device_platform(item.get("platform"))
+        created_at = item.get("created_at")
+        devices.append(
+            {
+                "id": device_id,
+                "name": _clean_device_name(item.get("name"), platform),
+                "platform": platform,
+                "token_hash": token_hash,
+                "created_at": float(created_at)
+                if isinstance(created_at, (int, float))
+                else 0.0,
+            }
+        )
+    return devices
+
+
+def _save_paired_devices(devices: list[dict[str, Any]]) -> None:
+    path = paired_devices_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"devices": devices}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.chmod(path, 0o600)
+
+
+def _public_device(device: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": device["id"],
+        "name": device["name"],
+        "platform": device["platform"],
+        "created_at": device["created_at"],
+    }
+
+
+def create_device_token(
+    name: object = "", platform: object = ""
+) -> tuple[str, dict[str, Any]]:
+    """Create a paired device record and return its one-time token."""
+    token = secrets.token_hex(32)
+    platform_value = _clean_device_platform(platform)
+    device = {
+        "id": secrets.token_hex(8),
+        "name": _clean_device_name(name, platform_value),
+        "platform": platform_value,
+        "token_hash": _device_token_hash(token),
+        "created_at": time.time(),
+    }
+    devices = _load_paired_devices()
+    devices.append(device)
+    _save_paired_devices(devices)
+    return token, _public_device(device)
+
+
+def list_paired_devices() -> list[dict[str, Any]]:
+    """Return paired devices without token hashes, newest first."""
+    devices = _load_paired_devices()
+    devices.sort(key=lambda item: item["created_at"], reverse=True)
+    return [_public_device(device) for device in devices]
+
+
+def revoke_paired_device(device_id: str) -> bool:
+    """Remove one paired device. Return True when it existed."""
+    devices = _load_paired_devices()
+    remaining = [device for device in devices if device["id"] != device_id]
+    if len(remaining) == len(devices):
+        return False
+    _save_paired_devices(remaining)
+    return True
+
+
+def is_paired_device_token(token: str) -> bool:
+    """Return True when the bearer token belongs to an active device."""
+    if not token:
+        return False
+    candidate_hash = _device_token_hash(token)
+    matched = False
+    for device in _load_paired_devices():
+        if hmac.compare_digest(candidate_hash, device["token_hash"]):
+            matched = True
+    return matched
+
+
 def create_pairing_code() -> tuple[str, float]:
     """Mint a single-use pairing code valid for PAIRING_TTL_SECONDS."""
     code = "".join(secrets.choice(PAIRING_ALPHABET) for _ in range(8))
@@ -82,7 +232,7 @@ def redeem_pairing_code(code: str) -> bool:
         expires_at = float(stored_expiry)
     except ValueError:
         expires_at = 0.0
-    candidate = code.strip()
+    candidate = re.sub(r"[^A-Z0-9]", "", code.strip().upper())
     if any(char not in PAIRING_ALPHABET for char in candidate):
         return False
     valid = time.time() < expires_at and hmac.compare_digest(
@@ -140,7 +290,16 @@ class GatewayAuthMiddleware:
         auth = headers.get(b"authorization", b"")
         if hmac.compare_digest(auth, f"Bearer {self.token}".encode()):
             return True
+        candidates: list[str] = []
+        if auth.startswith(b"Bearer "):
+            try:
+                candidates.append(auth[len("Bearer "):].decode("utf-8"))
+            except UnicodeDecodeError:
+                pass
         for pair in scope.get("query_string", b"").decode("latin-1").split("&"):
             if pair.startswith("token="):
-                return hmac.compare_digest(pair[len("token="):], self.token)
-        return False
+                value = pair[len("token="):]
+                if hmac.compare_digest(value, self.token):
+                    return True
+                candidates.append(value)
+        return any(is_paired_device_token(candidate) for candidate in candidates)

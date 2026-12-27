@@ -58,6 +58,15 @@ declare global {
       models: {
         catalog(): Promise<string[]>;
       };
+      mcpServers: {
+        list(): Promise<McpServerData[]>;
+        create(server: NewMcpServerData): Promise<McpServerData>;
+        update(
+          serverId: string,
+          changes: Partial<NewMcpServerData>,
+        ): Promise<McpServerData>;
+        delete(serverId: string): Promise<void>;
+      };
       agents: {
         list(): Promise<AgentProfileData[]>;
         backends(options?: {
@@ -134,12 +143,26 @@ declare global {
       }>;
       openCodexHelp(): Promise<{ opened: true }>;
       pairing: {
-        createCode(): Promise<{ code: string; expiresAt: number | null }>;
+        createCode(): Promise<{
+          code: string;
+          expiresAt: number | null;
+          gatewayUrl: string;
+          pairingLink: string;
+        }>;
         revoke(): Promise<{ revoked: true }>;
+        listDevices(): Promise<{ devices: PairedDevice[] }>;
+        revokeDevice(deviceId: string): Promise<{ revoked: true }>;
       };
       getComposioStatus(): Promise<{ configured: boolean }>;
       getComposioKeyStatus(): Promise<{ hasKey: boolean }>;
       setComposioKey(key: string): Promise<{ saved: true }>;
+      getGeminiKeyStatus(): Promise<{ hasKey: boolean }>;
+      setGeminiKey(key: string): Promise<{ saved: true }>;
+      callMemoTool(request: {
+        tool: string;
+        arguments: Record<string, unknown>;
+        agent: Record<string, unknown>;
+      }): Promise<{ result?: unknown }>;
       getComposioToolkits(search?: string): Promise<{
         data: Array<{ id: string; label: string; icon?: string }>;
       }>;
@@ -163,6 +186,7 @@ declare global {
         getItem(key: string): Promise<string | null>;
         setItem(key: string, value: string): Promise<void>;
         removeItem(key: string): Promise<void>;
+        version(): Promise<number>;
       };
     };
   }
@@ -189,6 +213,13 @@ declare global {
       }
     | { id: string; type: "done" }
     | { id: string; type: "error"; message: string };
+
+  type PairedDevice = {
+    id: string;
+    name: string;
+    platform: string;
+    createdAt: number | null;
+  };
 
   type ComposioConnection = { id: string; toolkit: string; status: string };
 
@@ -224,6 +255,7 @@ declare global {
     soul: string;
     cli: string;
     model: string;
+    avatarUrl?: string;
     color: string;
     composioEnabled: boolean;
     composioUserId: string;
@@ -236,6 +268,31 @@ declare global {
   type AgentProfileData = NewAgentData & {
     id: string;
     builtIn?: boolean;
+  };
+
+  type McpServerTransport = "stdio" | "http" | "sse";
+
+  type NewMcpServerData = {
+    id?: string;
+    name: string;
+    transport: McpServerTransport;
+    command?: string;
+    args?: readonly string[];
+    env?: Readonly<Record<string, string>>;
+    url?: string;
+    headers?: Readonly<Record<string, string>>;
+    enabled: boolean;
+  };
+
+  type McpServerData = NewMcpServerData & {
+    id: string;
+    transport: McpServerTransport;
+    command: string;
+    args: readonly string[];
+    env: Readonly<Record<string, string>>;
+    url: string;
+    headers: Readonly<Record<string, string>>;
+    enabled: boolean;
   };
 
   type AgentBackendData = {

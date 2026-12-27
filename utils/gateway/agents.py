@@ -247,6 +247,21 @@ class AgentStore:
         if computer_target not in {"host", "local_vm", "vps"}:
             raise ValueError("Agent computerTarget must be host, local_vm, or vps")
         result["computerTarget"] = computer_target
+        raw_avatar_url = value.get("avatarUrl")
+        if raw_avatar_url is not None:
+            if not isinstance(raw_avatar_url, str):
+                raise ValueError("Agent avatarUrl must be a string")
+            avatar_url = raw_avatar_url.strip()
+            if avatar_url:
+                if len(avatar_url) > 2_000_000:
+                    raise ValueError("Agent avatarUrl is too large")
+                if not avatar_url.startswith(
+                    ("data:image/", "http://", "https://", "/")
+                ):
+                    raise ValueError(
+                        "Agent avatarUrl must be an image data URL, URL, or path"
+                    )
+                result["avatarUrl"] = avatar_url
         built_in = value.get("builtIn", False)
         if not isinstance(built_in, bool):
             raise ValueError("Agent builtIn must be a boolean")

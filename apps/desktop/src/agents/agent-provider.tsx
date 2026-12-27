@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { CLIBackendId } from "@/agents/cli-options";
+import { useAvatarExtras } from "@/agents/avatar-extras";
 import {
   defaultBotSettings,
   getBotSettings,
@@ -36,6 +37,7 @@ export type AgentProfile = Readonly<{
   computerTarget: "host" | "local_vm" | "vps";
   color: string;
   body: MascotBodyId;
+  avatarUrl?: string;
   bot?: BotSettings;
   builtIn?: boolean;
   isChiefOfStaff?: boolean;
@@ -66,6 +68,7 @@ type AgentContextValue = Readonly<{
     model: string,
   ) => Promise<void>;
   updateAgentColor: (id: string, color: string) => Promise<void>;
+  updateAgentAvatar: (id: string, avatarUrl: string | null) => Promise<void>;
   updateAgentBody: (id: string, body: MascotBodyId) => void;
   updateAgentBot: (id: string, changes: Partial<BotSettings>) => Promise<void>;
   updateAgentChiefOfStaff: (id: string, isChiefOfStaff: boolean) => Promise<void>;
@@ -157,6 +160,10 @@ const migrateAgent = (value: unknown): AgentProfile | null => {
           ? record.computerTarget
           : "host",
     body: typeof record.body === "string" ? record.body : DEFAULT_MASCOT_BODY,
+    avatarUrl:
+      typeof record.avatarUrl === "string" && record.avatarUrl.trim()
+        ? record.avatarUrl
+        : undefined,
     isChiefOfStaff: record.isChiefOfStaff === true,
     bot: normalizeBotSettings(
       record.bot,
@@ -295,11 +302,45 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
           ),
         );
         if (cancelled) return;
+        const allProfiles = profiles.map(migrateAgent);
+        const builtInProfile = allProfiles.find(
+          (agent): agent is AgentProfile =>
+            agent !== null && agent.id === DEFAULT_AGENT.id,
+        );
+        if (builtInProfile?.avatarUrl) {
+          useAvatarExtras
+            .getState()
+            .setAvatarUrl(DEFAULT_AGENT.id, builtInProfile.avatarUrl);
+        }
         const combined = [
           ...loaded,
           ...migrated.filter((agent): agent is AgentProfile => agent !== null),
         ];
-        persist(combined);
+        const synced = await Promise.all(
+          combined.map(async (agent) => {
+            const extras = useAvatarExtras.getState();
+            if (agent.avatarUrl) {
+              if (extras.extras[agent.id]?.avatarUrl !== agent.avatarUrl) {
+                extras.setAvatarUrl(agent.id, agent.avatarUrl);
+              }
+              return agent;
+            }
+            const localAvatarUrl = extras.extras[agent.id]?.avatarUrl;
+            if (!localAvatarUrl) return agent;
+            try {
+              const saved = migrateAgent(
+                await window.desktopApi.agents.update(agent.id, {
+                  avatarUrl: localAvatarUrl,
+                }),
+              );
+              return saved ? { ...saved, body: agent.body } : agent;
+            } catch {
+              return agent;
+            }
+          }),
+        );
+        if (cancelled) return;
+        persist(synced);
         window.localStorage.setItem(MIGRATED_KEY, "1");
         setLoadError("");
         setLoaded(true);
@@ -482,6 +523,27 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     [agents, persist],
   );
 
+  const updateAgentAvatar = useCallback(
+    async (id: string, avatarUrl: string | null) => {
+      const value = avatarUrl ?? "";
+      useAvatarExtras.getState().setAvatarUrl(id, avatarUrl);
+      if (id === DEFAULT_AGENT.id) {
+        await window.desktopApi.agents.update(id, { avatarUrl: value });
+        return;
+      }
+      const updated = migrateAgent(
+        await window.desktopApi.agents.update(id, { avatarUrl: value }),
+      );
+      if (!updated) throw new Error("The gateway returned an invalid agent.");
+      persist(
+        agents.map((item) =>
+          item.id === id ? { ...updated, body: item.body } : item,
+        ),
+      );
+    },
+    [agents, persist],
+  );
+
   const updateAgentBody = useCallback(
     (id: string, body: MascotBodyId) => {
       if (id === DEFAULT_AGENT.id) {
@@ -567,6 +629,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentModel,
       updateAgentRuntime,
       updateAgentColor,
+      updateAgentAvatar,
       updateAgentBody,
       updateAgentBot,
       updateAgentChiefOfStaff,
@@ -587,6 +650,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
       updateAgentModel,
       updateAgentRuntime,
       updateAgentColor,
+      updateAgentAvatar,
       updateAgentBody,
       updateAgentBot,
       updateAgentChiefOfStaff,

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import sys
 import tempfile
@@ -185,6 +186,9 @@ def _memo_env(agent: dict[str, Any] | None) -> dict[str, str]:
         agent_id = agent.get("id")
         if isinstance(agent_id, str) and agent_id.strip():
             env["MEMO_MCP_CHIEF_AGENT_ID"] = agent_id.strip()
+    env["MEMO_MCP_PERMISSION_MODE"] = str(
+        agent.get("permissionMode") or "always_ask"
+    )
     return env
 
 
@@ -196,8 +200,219 @@ def _memo_mcp_server() -> dict[str, Any]:
     }
 
 
+def _read_json_object(path: Path) -> dict[str, Any]:
+    try:
+        parsed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _devin_permission_hook_command() -> str:
+    script = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "devin_permission_hook.py"
+    )
+    return f'"{sys.executable}" "{script}"'
+
+
+def _write_devin_project_config(workspace: Path) -> None:
+    """Expose Memo's MCP tools and approval hook to Devin."""
+    devin_dir = workspace / ".devin"
+    mcp_path = devin_dir / "mcp_config.json"
+    mcp_config = _read_json_object(mcp_path)
+    servers = mcp_config.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+    server = _memo_mcp_server()
+    servers["memo"] = {
+        "command": server["command"],
+        "args": server["args"],
+        "transport": "stdio",
+    }
+    mcp_config["mcpServers"] = servers
+
+    config_path = devin_dir / "config.json"
+    project_config = _read_json_object(config_path)
+    permissions = project_config.get("permissions")
+    if not isinstance(permissions, dict):
+        permissions = {}
+    allow = permissions.get("allow")
+    if not isinstance(allow, list):
+        allow = []
+    if "mcp__memo__*" not in allow:
+        allow.append("mcp__memo__*")
+    permissions["allow"] = allow
+    project_config["permissions"] = permissions
+
+    hooks_path = devin_dir / "hooks.v1.json"
+    hooks = _read_json_object(hooks_path)
+    entries = hooks.get("PermissionRequest")
+    if not isinstance(entries, list):
+        entries = []
+    kept: list[dict[str, Any]] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        raw_hooks = entry.get("hooks")
+        if isinstance(raw_hooks, list):
+            remaining = [
+                hook
+                for hook in raw_hooks
+                if not (
+                    isinstance(hook, dict)
+                    and "devin_permission_hook.py"
+                    in str(hook.get("command", ""))
+                )
+            ]
+            if not remaining:
+                continue
+            entry = {**entry, "hooks": remaining}
+        kept.append(entry)
+    kept.append(
+        {
+            "matcher": "",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": _devin_permission_hook_command(),
+                    "timeout": 150,
+                }
+            ],
+        }
+    )
+    hooks["PermissionRequest"] = kept
+
+    try:
+        devin_dir.mkdir(parents=True, exist_ok=True)
+        mcp_path.write_text(
+            json.dumps(mcp_config, indent=2) + "\n", encoding="utf-8"
+        )
+        config_path.write_text(
+            json.dumps(project_config, indent=2) + "\n", encoding="utf-8"
+        )
+        hooks_path.write_text(
+            json.dumps(hooks, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        logging.getLogger("memo.cli").warning(
+            "Could not write Devin MCP project config for %s.", workspace,
+            exc_info=True,
+        )
+
+
+def _mcp_config_id(value: object, fallback: str) -> str:
+    slug = "".join(
+        char.lower() if char.isalnum() else "-" for char in str(value or "")
+    )
+    while "--" in slug:
+        slug = slug.replace("--", "-")
+    slug = slug.strip("-") or fallback
+    return slug
+
+
+def _custom_mcp_servers(agent: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Normalize resolved custom MCP server definitions from the gateway."""
+    agent = agent if isinstance(agent, dict) else {}
+    servers = agent.get("mcpServers")
+    if not isinstance(servers, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(servers):
+        if not isinstance(item, dict):
+            continue
+        server_id = _mcp_config_id(item.get("id") or item.get("name"), f"server-{index}")
+        if server_id == "memo":
+            continue
+        transport = item.get("transport")
+        if transport not in {"stdio", "http", "sse"}:
+            continue
+        if transport == "stdio":
+            command = item.get("command")
+            if not isinstance(command, str) or not command.strip():
+                continue
+            raw_args = item.get("args")
+            args = (
+                [arg for arg in raw_args if isinstance(arg, str)]
+                if isinstance(raw_args, list)
+                else []
+            )
+            raw_env = item.get("env")
+            env = (
+                {
+                    str(key): value
+                    for key, value in raw_env.items()
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+                if isinstance(raw_env, dict)
+                else {}
+            )
+            normalized.append(
+                {
+                    "id": server_id,
+                    "transport": "stdio",
+                    "command": command.strip(),
+                    "args": args,
+                    "env": env,
+                }
+            )
+        else:
+            url = item.get("url")
+            if not isinstance(url, str) or not url.strip():
+                continue
+            raw_headers = item.get("headers")
+            headers = (
+                {
+                    str(key): value
+                    for key, value in raw_headers.items()
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+                if isinstance(raw_headers, dict)
+                else {}
+            )
+            normalized.append(
+                {
+                    "id": server_id,
+                    "transport": transport,
+                    "url": url.strip(),
+                    "headers": headers,
+                }
+            )
+    return normalized
+
+
+def _claude_mcp_config(agent: dict[str, Any] | None) -> dict[str, Any]:
+    servers: dict[str, Any] = {"memo": _memo_mcp_server()}
+    for server in _custom_mcp_servers(agent):
+        if server["transport"] == "stdio":
+            servers[server["id"]] = {
+                "type": "stdio",
+                "command": server["command"],
+                "args": server["args"],
+                "env": server["env"],
+            }
+        else:
+            servers[server["id"]] = {
+                "type": server["transport"],
+                "url": server["url"],
+                "headers": server["headers"],
+            }
+    return {"mcpServers": servers}
+
+
+def _toml_inline_table(values: dict[str, str]) -> str:
+    pairs = ", ".join(
+        f"{json.dumps(key)} = {json.dumps(value)}"
+        for key, value in values.items()
+    )
+    return f"{{ {pairs} }}" if pairs else "{}"
+
+
 def _opencode_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -> list[str]:
-    args = ["run", "--auto", "--format", "json"]
+    # `--standalone` starts a private server so this run sees the MCP config
+    # and request environment instead of reusing the user's background server.
+    args = ["run", "--standalone", "--auto", "--format", "json"]
     if model:
         args += ["--model", model]
     args.append(prompt)
@@ -242,7 +457,7 @@ def _claude_args(model: str | None, prompt: str, agent: dict[str, Any] | None) -
         args += ["--permission-mode", mode]
     args += [
         "--mcp-config",
-        json.dumps({"mcpServers": {"memo": _memo_mcp_server()}}),
+        json.dumps(_claude_mcp_config(agent)),
     ]
     return args
 
@@ -269,6 +484,30 @@ def _codex_args(model: str | None, prompt: str, agent: dict[str, Any] | None) ->
         "-c",
         f"mcp_servers.memo.args={json.dumps(server['args'])}",
     ]
+    for custom in _custom_mcp_servers(agent):
+        prefix = f"mcp_servers.{custom['id']}"
+        if custom["transport"] == "stdio":
+            args += [
+                "-c",
+                f"{prefix}.command={json.dumps(custom['command'])}",
+                "-c",
+                f"{prefix}.args={json.dumps(custom['args'])}",
+            ]
+            if custom["env"]:
+                args += [
+                    "-c",
+                    f"{prefix}.env={_toml_inline_table(custom['env'])}",
+                ]
+        else:
+            args += [
+                "-c",
+                f"{prefix}.url={json.dumps(custom['url'])}",
+            ]
+            if custom["headers"]:
+                args += [
+                    "-c",
+                    f"{prefix}.http_headers={_toml_inline_table(custom['headers'])}",
+                ]
     thinking = _thinking_mode(agent)
     if thinking in {"low", "medium", "high"}:
         args += ["--effort", thinking]
@@ -570,7 +809,48 @@ _PLAIN_BACKENDS = {
 }
 
 # Backends that receive Memo's tools through the local MCP server.
-_MCP_BACKENDS = {"opencode", "claude", "codex"}
+_MCP_BACKENDS = {"opencode", "claude", "codex", "devin"}
+
+# Active chat streams that can show a computer-control approval prompt.
+# Keyed by the request id passed to the CLI and its MCP tool server.
+_PERMISSION_CHANNELS: dict[str, asyncio.Queue[dict[str, Any]]] = {}
+# Chat streams whose approval prompt was allowed for the rest of the turn.
+_PERMISSION_GRANTS: set[str] = set()
+
+
+def register_permission_channel(
+    request_id: str,
+) -> asyncio.Queue[dict[str, Any]]:
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    _PERMISSION_CHANNELS[request_id] = queue
+    _PERMISSION_GRANTS.discard(request_id)
+    return queue
+
+
+def has_permission_channel(request_id: str) -> bool:
+    return request_id in _PERMISSION_CHANNELS
+
+
+def has_permission_grant(request_id: str) -> bool:
+    return request_id in _PERMISSION_GRANTS
+
+
+def grant_permission(request_id: str) -> None:
+    if request_id in _PERMISSION_CHANNELS:
+        _PERMISSION_GRANTS.add(request_id)
+
+
+def clear_permission_channel(request_id: str) -> None:
+    _PERMISSION_CHANNELS.pop(request_id, None)
+    _PERMISSION_GRANTS.discard(request_id)
+
+
+def publish_permission_event(request_id: str, event: dict[str, Any]) -> bool:
+    queue = _PERMISSION_CHANNELS.get(request_id)
+    if queue is None:
+        return False
+    queue.put_nowait(event)
+    return True
 
 
 async def _read_stderr(proc: asyncio.subprocess.Process) -> str:
@@ -597,17 +877,29 @@ def _cli_env(backend_id: str, agent: dict[str, Any] | None) -> dict[str, str]:
     if backend_id != "opencode":
         return env
 
-    config = {
-        "mcp": {
-            "servers": {
-                "memo": {
-                    "type": "local",
-                    "command": _mcp_server_command(),
-                    "enabled": True,
-                }
-            }
+    servers: dict[str, Any] = {
+        "memo": {
+            "type": "local",
+            "command": _mcp_server_command(),
+            "enabled": True,
         }
     }
+    for server in _custom_mcp_servers(agent):
+        if server["transport"] == "stdio":
+            servers[server["id"]] = {
+                "type": "local",
+                "command": [server["command"], *server["args"]],
+                "environment": server["env"],
+                "enabled": True,
+            }
+        else:
+            servers[server["id"]] = {
+                "type": "remote",
+                "url": server["url"],
+                "headers": server["headers"],
+                "enabled": True,
+            }
+    config = {"mcp": {"servers": servers}}
     env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config)
     return env
 
@@ -615,11 +907,15 @@ def _cli_env(backend_id: str, agent: dict[str, Any] | None) -> dict[str, str]:
 # Prepended to CLI prompts so the agent reaches for Memo's tools first.
 MEMO_TOOLS_NOTE = (
     "Memo tools are available through the connected 'memo' MCP server "
-    "(browse_web for web browsing, computer/desktop tools for screen and "
-    "input control, composio_execute/composio_search_tools for connected "
-    "apps; list_bots and delegate_to_bot for the Chief of Staff). Prefer "
-    "these Memo tools over the CLI's built-in tools whenever both can do "
-    "the job.\n\n"
+    "(browse_web for web browsing, inspect_computer_screen and "
+    "control_computer for screen and input control, "
+    "composio_execute/composio_search_tools for connected apps; list_bots "
+    "and delegate_to_bot for the Chief of Staff). For any request to look at "
+    "or control the computer, call Memo's inspect_computer_screen and "
+    "control_computer tools: they show the Memo approval prompt "
+    "automatically. Do not use shell commands or other computer-control "
+    "tools for desktop control. Prefer these Memo tools over the CLI's "
+    "built-in tools whenever both can do the job.\n\n"
 )
 
 
@@ -631,10 +927,62 @@ class CLISDK:
         backend_id: str,
         model: str | None = None,
         agent: dict[str, Any] | None = None,
+        *,
+        interactive_permissions: bool = False,
     ):
         self.backend_id = backend_id
         self.model = model
         self.agent = agent
+        self.interactive_permissions = interactive_permissions
+
+    async def _permission_stream(
+        self,
+        events: AsyncIterator[dict[str, Any]],
+        channel_id: str | None,
+        queue: asyncio.Queue[dict[str, Any]] | None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Yield CLI output and pending computer approval events together."""
+        iterator = events.__aiter__()
+        next_event: asyncio.Task[dict[str, Any]] | None = None
+        next_permission: asyncio.Task[dict[str, Any]] | None = None
+        try:
+            next_event = asyncio.create_task(iterator.__anext__())
+            if queue is not None:
+                next_permission = asyncio.create_task(queue.get())
+            while True:
+                waiting = {
+                    task
+                    for task in (next_event, next_permission)
+                    if task is not None
+                }
+                done, _ = await asyncio.wait(
+                    waiting, return_when=asyncio.FIRST_COMPLETED
+                )
+                if next_permission is not None and next_permission in done:
+                    yield next_permission.result()
+                    next_permission = asyncio.create_task(queue.get())  # type: ignore[union-attr]
+                if next_event is not None and next_event in done:
+                    try:
+                        event = next_event.result()
+                    except StopAsyncIteration:
+                        return
+                    yield event
+                    next_event = asyncio.create_task(iterator.__anext__())
+        finally:
+            pending_tasks = [
+                task
+                for task in (next_event, next_permission)
+                if task is not None
+            ]
+            for task in pending_tasks:
+                task.cancel()
+            if pending_tasks:
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
+            close = getattr(iterator, "aclose", None)
+            if close is not None:
+                await close()
+            if channel_id is not None:
+                clear_permission_channel(channel_id)
 
     async def responses(self, payload: dict[str, Any]) -> SDKResponseStream:
         backend = _backend(self.backend_id)
@@ -678,6 +1026,18 @@ class CLISDK:
         workspace = agent_workspace(self.agent)
         if workspace is not None:
             env["MEMO_WORKSPACE"] = str(workspace)
+            if self.backend_id == "devin":
+                _write_devin_project_config(workspace)
+        channel_id: str | None = None
+        permission_queue: asyncio.Queue[dict[str, Any]] | None = None
+        if self.interactive_permissions:
+            channel_id = f"cli_{uuid.uuid4().hex}"
+            permission_queue = register_permission_channel(channel_id)
+            env["MEMO_CLI_REQUEST_ID"] = channel_id
+            from utils.tools.computer_turn import has_one_time_computer_approval
+
+            if has_one_time_computer_approval(payload.get("input")):
+                env["MEMO_MCP_ONE_TIME_APPROVAL"] = "1"
         timeout = float(os.environ.get("MEMO_CLI_TIMEOUT_S", DEFAULT_TIMEOUT_S))
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -689,11 +1049,17 @@ class CLISDK:
                 cwd=str(workspace) if workspace is not None else None,
             )
         except OSError as exc:
+            if channel_id is not None:
+                clear_permission_channel(channel_id)
             raise RuntimeError(f"Could not launch {backend.label}: {exc}") from exc
 
         stderr_task = asyncio.create_task(_read_stderr(proc))
         return SDKResponseStream(
-            self._events(proc, stderr_task, timeout, last_message_path)
+            self._permission_stream(
+                self._events(proc, stderr_task, timeout, last_message_path),
+                channel_id,
+                permission_queue,
+            )
         )
 
     def _text_delta(self, event: dict[str, Any]) -> str | None:

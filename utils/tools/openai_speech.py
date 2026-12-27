@@ -34,8 +34,18 @@ class OpenAI_STT:
         url = f"{self.api_base}/audio/transcriptions"
         headers = {"Authorization": f"Bearer {self.api_key}"}
 
+        suffix = audio_path.suffix.lower()
+        mime_type = (
+            "audio/webm"
+            if suffix == ".webm"
+            else "audio/ogg"
+            if suffix == ".ogg"
+            else "audio/wav"
+            if suffix == ".wav"
+            else "audio/mpeg"
+        )
         with audio_path.open("rb") as f:
-            files = {"file": (audio_path.name, f, "audio/mpeg")}
+            files = {"file": (audio_path.name, f, mime_type)}
             data = {"model": self.model}
 
             response = httpx.post(url, headers=headers, files=files, data=data, timeout=60)

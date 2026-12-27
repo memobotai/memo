@@ -1,10 +1,16 @@
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = "SilentlyContinue"
 
 $MemoRoot = Join-Path $HOME ".memo"
 $MemoApp = Join-Path $MemoRoot "app"
 $MemoBin = Join-Path $MemoRoot "bin"
 $MemoCommand = Join-Path $MemoBin "memo.cmd"
 $Repository = "https://github.com/jsah-mc/memo.git"
+$MemoReleasesUrl = if ($env:MEMO_RELEASES_URL) { $env:MEMO_RELEASES_URL } else { "https://github.com/jsah-mc/memo/releases/latest/download" }
+$MemoArch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
+$MemoDesktopBundle = "Memo-win32-$MemoArch"
+$MemoDesktopAsset = "memo-desktop-win32-$MemoArch.tar.gz"
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
   throw "Git is required. Install Git, then run this installer again."
@@ -24,6 +30,23 @@ if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force $MemoRoot, $MemoBin | Out-Null
+
+Write-Host "Downloading Memo desktop..."
+$MemoDesktopArchive = Join-Path $env:TEMP "memo-desktop-$PID.tar.gz"
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri "$MemoReleasesUrl/$MemoDesktopAsset" -OutFile $MemoDesktopArchive
+  $MemoDesktopPath = Join-Path $MemoBin $MemoDesktopBundle
+  if (Test-Path $MemoDesktopPath) {
+    Remove-Item -LiteralPath $MemoDesktopPath -Recurse -Force
+  }
+  & tar.exe -xzf $MemoDesktopArchive -C $MemoBin
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $MemoDesktopPath "Memo.exe"))) {
+    throw "Could not install the Memo desktop app from GitHub."
+  }
+} finally {
+  Remove-Item -LiteralPath $MemoDesktopArchive -Force -ErrorAction SilentlyContinue
+}
+
 if (Test-Path (Join-Path $MemoApp ".git")) {
   git -C $MemoApp fetch --tags origin
   git -C $MemoApp pull --ff-only
@@ -37,6 +60,12 @@ Push-Location $MemoApp
 try {
   uv sync --locked
   pnpm install --frozen-lockfile
+  # Build TUI and sandbox dependencies
+  cd apps\tui
+  pnpm install --frozen-lockfile
+  cd ..\sandbox
+  pnpm install --frozen-lockfile
+  cd ..
 } finally {
   Pop-Location
 }
@@ -75,6 +104,19 @@ if (($env:Path -split ";") -notcontains $MemoBin) {
   -UninstallScript (Join-Path $MemoApp "scripts\uninstall.ps1") `
   -DisplayVersion ((Get-Content (Join-Path $MemoApp "package.json") -Raw | ConvertFrom-Json).version)
 
-Write-Host "Memo CLI installed in $MemoApp and added to PATH."
+$ServiceChoice = $env:MEMO_ENABLE_GATEWAY_SERVICE
+if ([string]::IsNullOrWhiteSpace($ServiceChoice)) {
+  $ServiceChoice = Read-Host "Start the Memo gateway automatically when you sign in? [y/N]"
+}
+if ($ServiceChoice -match "^(1|y|yes)$") {
+  uv run memo gateway service enable
+  if ($LASTEXITCODE -ne 0) {
+    throw "Could not enable the Memo gateway auto-start task."
+  }
+} else {
+  Write-Host "Gateway auto-start was not enabled. Run 'memo gateway service enable' later."
+}
+
+Write-Host "Memo installed in $MemoApp and added to PATH."
 Write-Host "Memo is available in the Start menu and as 'memo' in a new terminal."
-Write-Host "The first Start menu launch (or 'memo desktop') builds the desktop app."
+Write-Host "The Start menu shortcut (or 'memo desktop') opens the installed desktop app."

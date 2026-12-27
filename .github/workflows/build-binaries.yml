@@ -96,11 +96,19 @@ jobs:
           fi
           cd dist
           tar -czf "memo-${PLATFORM}-${RELEASE_TAG}.tar.gz" *
+          cd ..
+          BUNDLE_DIR="$(find apps/desktop/out -maxdepth 1 -mindepth 1 -type d -name 'Memo-*' | head -n 1)"
+          if [ -z "${BUNDLE_DIR}" ]; then
+            echo "::error::Desktop package directory was not created."
+            exit 1
+          fi
+          BUNDLE_NAME="$(basename "${BUNDLE_DIR}")"
+          tar -czf "dist/memo-desktop-${BUNDLE_NAME#Memo-}.tar.gz" -C apps/desktop/out "${BUNDLE_NAME}"
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
           name: memo-${{ matrix.platform }}-${{ inputs.release_tag || github.ref_name }}
-          path: dist/memo-${{ matrix.platform }}-${{ inputs.release_tag || github.ref_name }}.tar.gz
+          path: dist/*.tar.gz
 
   publish-release:
     name: Attach binaries to release

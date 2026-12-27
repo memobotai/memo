@@ -131,7 +131,7 @@ export function CreateAgentDialog({
     setComposioToolkits([...agent.composioToolkits]);
     setBody(agent.body);
     const extras = useAvatarExtras.getState().extras[agent.id];
-    setAvatarUrl(extras?.avatarUrl ?? null);
+    setAvatarUrl(agent.avatarUrl ?? extras?.avatarUrl ?? null);
     setExpression(extras?.expression ?? null);
     setError("");
   }, [agent]);
@@ -175,6 +175,7 @@ export function CreateAgentDialog({
           composioToolkits,
           computerTarget,
           body,
+          avatarUrl: avatarUrl ?? "",
           bot: agent.bot,
           ...(onboarding ? { isChiefOfStaff: true } : {}),
         });
@@ -198,6 +199,7 @@ export function CreateAgentDialog({
           composioToolkits,
           computerTarget,
           body,
+          avatarUrl: avatarUrl ?? undefined,
           isChiefOfStaff: onboarding,
         });
         const extras = useAvatarExtras.getState();

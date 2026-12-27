@@ -53,6 +53,9 @@ _COMPOSIO_ALLOWED = [
     if item.strip()
 ]
 _CHIEF_AGENT_ID = os.environ.get("MEMO_MCP_CHIEF_AGENT_ID", "").strip()
+_PERMISSION_MODE = os.environ.get("MEMO_MCP_PERMISSION_MODE", "always_ask")
+_ONE_TIME_APPROVAL = os.environ.get("MEMO_MCP_ONE_TIME_APPROVAL") == "1"
+_computer_session_granted = False
 
 
 def _gateway_request(path: str, payload: dict | None = None) -> dict:
@@ -178,6 +181,39 @@ def _tool_list() -> list[dict]:
     return tools
 
 
+async def _ensure_computer_permission(name: str) -> bool:
+    global _computer_session_granted, _ONE_TIME_APPROVAL
+    if _computer_session_granted:
+        return True
+    if _PERMISSION_MODE == "full_access":
+        _computer_session_granted = True
+        return True
+    if _ONE_TIME_APPROVAL:
+        _ONE_TIME_APPROVAL = False
+        _computer_session_granted = True
+        return True
+    request_id = os.environ.get("MEMO_CLI_REQUEST_ID", "").strip()
+    if not request_id:
+        return False
+    try:
+        response = await asyncio.to_thread(
+            _gateway_request,
+            "/v1/mcp/permission",
+            {
+                "request_id": request_id,
+                "tool": name,
+                "cwd": os.environ.get("MEMO_SANDBOX_ROOT", "").strip()
+                or str(Path.cwd()),
+            },
+        )
+    except Exception:
+        return False
+    allowed = response.get("allowed") is True
+    if allowed:
+        _computer_session_granted = True
+    return allowed
+
+
 async def _call_tool(name: str, arguments: dict) -> dict:
     if name == "list_bots" and _CHIEF_AGENT_ID:
         agents = _gateway_request("/v1/agents").get("data", [])
@@ -209,6 +245,14 @@ async def _call_tool(name: str, arguments: dict) -> dict:
     if name == _browser.name and "browser" in _ENABLED:
         return await _browser.execute(arguments)
     if "computer" in _ENABLED and name in _computer.names:
+        if not await _ensure_computer_permission(name):
+            return {
+                "ok": False,
+                "permission_denied": True,
+                "error": (
+                    "The user denied or did not answer the computer permission."
+                ),
+            }
         return await _computer.execute(
             name,
             arguments,

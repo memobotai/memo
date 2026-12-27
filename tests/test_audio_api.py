@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from unittest import TestCase
+from unittest import TestCase, mock
 
 from fastapi.testclient import TestClient
 
@@ -112,3 +112,34 @@ class AudioApiTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.tts.received, "Hello")
+
+    def test_speech_uses_local_pockettts_for_voice_mode(self) -> None:
+        class FakeLocalTTS:
+            def __init__(self, *, voice: str = "alba") -> None:
+                self.voice = voice
+                self.received = ""
+
+            def synthesize(self, text: str) -> bytes:
+                self.received = text
+                return b"RIFFfake-wav"
+
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("VERCEL_GATEWAY_API_KEY", None)
+            with mock.patch(
+                "utils.gateway.api.LocalPocketTTS", FakeLocalTTS
+            ):
+                client = TestClient(
+                    create_app(GatewaySettings()),
+                    headers=AUTH_HEADERS,
+                )
+                response = client.post(
+                    "/v1/audio/speech",
+                    json={
+                        "model": "pocket-tts",
+                        "voice": "alba",
+                        "input": "Speak this response",
+                    },
+                )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "audio/wav")
+        self.assertEqual(response.content, b"RIFFfake-wav")

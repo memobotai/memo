@@ -11,7 +11,9 @@ SCREEN_TOOL_DEFINITION = {
         "windows, and controls. Call this whenever the user asks what is on "
         "their screen, asks you to look at the screen, or when a task depends "
         "on what is currently visible. Inspect first, then describe or act. "
-        "One user approval grants screen and input access for the current task."
+        "Calling this tool shows the user an approval prompt automatically; do "
+        "not ask for permission in text first. One user approval grants screen "
+        "and input access for the current task."
     ),
     "parameters": {
         "type": "object",

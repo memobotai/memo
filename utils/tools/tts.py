@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import logging
 import os
 import re
 import sys
@@ -18,7 +19,8 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODEL = "pocket-tts"
 DEFAULT_VOICE = "alba"
-DEFAULT_DEVICE = "cuda"
+DEFAULT_DEVICE = "auto"
+logger = logging.getLogger(__name__)
 
 
 def _sentence_fragments(text: str) -> list[str]:
@@ -57,6 +59,7 @@ class TTS:
         self._engine = engine
         self._stream_factory = stream_factory
         self._audio_stream: Any | None = None
+        self._active_device: str | None = None
         self._lock = threading.Lock()
 
     @staticmethod
@@ -68,24 +71,53 @@ class TTS:
             raise ValueError("Text-to-speech input is too long.")
         return text
 
+    def _runtime_device(self) -> str:
+        device = (self.device or "auto").strip().lower()
+        if device != "auto":
+            return device
+        try:
+            import torch
+
+            return "cuda" if torch.cuda.is_available() else "cpu"
+        except Exception:
+            return "cpu"
+
+    def _build_engine(self, device: str) -> Any:
+        from RealtimeTTS import PocketTTSEngine
+
+        if device == "cpu":
+            try:
+                import torch
+
+                torch.set_num_threads(self.cpu_threads)
+            except Exception:
+                pass
+        return PocketTTSEngine(
+            voice=self.voice,
+            device=device,
+            streaming=True,
+            max_tokens=max(
+                8,
+                int(os.environ.get("MEMO_POCKETTTS_MAX_TOKENS", "24")),
+            ),
+        )
+
     def _stream_player(self):
         if self._audio_stream is None:
             if self._engine is None:
-                from RealtimeTTS import PocketTTSEngine
-
-                if self.device == "cpu":
-                    import torch
-
-                    torch.set_num_threads(self.cpu_threads)
-                self._engine = PocketTTSEngine(
-                    voice=self.voice,
-                    device=self.device,
-                    streaming=True,
-                    max_tokens=max(
-                        8,
-                        int(os.environ.get("MEMO_POCKETTTS_MAX_TOKENS", "24")),
-                    ),
-                )
+                device = self._runtime_device()
+                try:
+                    self._engine = self._build_engine(device)
+                    self._active_device = device
+                except Exception:
+                    if device != "cuda":
+                        raise
+                    logger.warning(
+                        "PocketTTS CUDA initialization failed; using CPU.",
+                        exc_info=True,
+                    )
+                    self._engine = self._build_engine("cpu")
+                    self._active_device = "cpu"
             if self._stream_factory is None:
                 from RealtimeTTS import TextToAudioStream
 
@@ -105,7 +137,7 @@ class TTS:
             "ready": True,
             "model": DEFAULT_MODEL,
             "voice": self.voice,
-            "device": self.device,
+            "device": self._active_device or self._runtime_device(),
         }
 
     @staticmethod

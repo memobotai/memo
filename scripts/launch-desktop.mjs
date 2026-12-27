@@ -1,34 +1,52 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
+  createWriteStream,
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const desktopRoot = path.join(root, "apps", "desktop");
-// Electron Forge outputs to "out" by default
-const outRoot = path.join(desktopRoot, "out");
-// Check for the platform-specific directory
-const platformDir = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
-const archDir = process.arch === "x64" ? "x64" : process.arch === "arm64" ? "arm64" : process.arch;
-const bundleRoot = path.join(outRoot, `Memo-${platformDir}-${archDir}`);
+const binRoot = path.join(os.homedir(), ".memo", "bin");
+const platformDir =
+  process.platform === "win32"
+    ? "win32"
+    : process.platform === "darwin"
+      ? "darwin"
+      : "linux";
+const archDir =
+  process.arch === "x64"
+    ? "x64"
+    : process.arch === "arm64"
+      ? "arm64"
+      : process.arch;
+const bundleName = `Memo-${platformDir}-${archDir}`;
+const bundleRoot = path.join(binRoot, bundleName);
 const executable =
   process.platform === "win32"
     ? path.join(bundleRoot, "Memo.exe")
     : process.platform === "darwin"
       ? path.join(bundleRoot, "Memo.app", "Contents", "MacOS", "Memo")
       : path.join(bundleRoot, "Memo");
-const marker = path.join(outRoot, ".memo-source-revision");
+const assetName = `memo-desktop-${platformDir}-${archDir}.tar.gz`;
+const releaseUrl =
+  process.env.MEMO_DESKTOP_RELEASE_URL ||
+  `https://github.com/jsah-mc/memo/releases/latest/download/${assetName}`;
+const marker = path.join(binRoot, ".memo-desktop-release");
 const buildOnly = process.argv.includes("--build-only");
 const ifInstalled = process.argv.includes("--if-installed");
+const update = process.argv.includes("--update");
 const waitArgument = process.argv.indexOf("--wait-for-pid");
 const waitForPid =
   waitArgument >= 0 ? Number(process.argv[waitArgument + 1]) : 0;
@@ -52,29 +70,27 @@ function run(command, args, options = {}) {
   execFileSync(command, args, { cwd: root, stdio: "inherit", ...options });
 }
 
-function currentRevision() {
-  return execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: root,
-    encoding: "utf8",
-  }).trim();
-}
-
-function packageDesktop() {
-  console.log(
-    "Building Memo desktop for the first launch or updated source...",
-  );
-  const environment = { ...process.env, CI: "true" };
-  // Skip old sandbox build - the new sandbox is in apps/sandbox and doesn't need pre-compilation
-  run(
-    process.env.ComSpec || "cmd.exe",
-    ["/d", "/s", "/c", "pnpm --filter @memo/desktop package"],
-    { env: environment },
-  );
-  if (!existsSync(executable)) {
-    throw new Error(`Desktop build did not create ${executable}`);
+async function downloadDesktop() {
+  console.log(`Downloading Memo desktop from ${releaseUrl}...`);
+  const response = await fetch(releaseUrl);
+  if (!response.ok || !response.body) {
+    throw new Error(
+      `Could not download Memo desktop (${response.status} ${response.statusText}).`,
+    );
   }
-  mkdirSync(outRoot, { recursive: true });
-  writeFileSync(marker, `${currentRevision()}\n`);
+  const archive = path.join(os.tmpdir(), `memo-desktop-${process.pid}.tar.gz`);
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(archive));
+  try {
+    rmSync(bundleRoot, { recursive: true, force: true });
+    mkdirSync(binRoot, { recursive: true });
+    run("tar", ["-xzf", archive, "-C", binRoot]);
+  } finally {
+    rmSync(archive, { force: true });
+  }
+  if (!existsSync(executable)) {
+    throw new Error(`Memo desktop download did not create ${executable}`);
+  }
+  writeFileSync(marker, `${releaseUrl}\n`);
 }
 
 function installApplicationLauncher() {
@@ -110,7 +126,7 @@ function installApplicationLauncher() {
     mkdirSync(applications, { recursive: true });
     writeFileSync(
       path.join(applications, "memo.desktop"),
-      `[Desktop Entry]\nName=Memo\nComment=Local AI assistant\nExec="${executable}"\nIcon=${path.join(desktopRoot, "assets", "memo-icon.png")}\nTerminal=false\nType=Application\nCategories=Utility;\n`,
+      `[Desktop Entry]\nName=Memo\nComment=Local AI assistant\nExec="${executable}"\nPath=${root}\nIcon=${path.join(desktopRoot, "assets", "memo-icon.png")}\nTerminal=false\nType=Application\nCategories=Utility;\n`,
     );
     return;
   }
@@ -129,15 +145,11 @@ function installApplicationLauncher() {
 
 await waitForProcessExit(waitForPid);
 if (ifInstalled && !existsSync(executable) && !existsSync(marker)) {
-  console.log("Memo desktop is not installed; skipping its rebuild.");
+  console.log("Memo desktop is not installed; skipping its update.");
   process.exit(0);
 }
 
-const revision = currentRevision();
-const builtRevision = existsSync(marker)
-  ? readFileSync(marker, "utf8").trim()
-  : "";
-if (!existsSync(executable) || builtRevision !== revision) packageDesktop();
+if (!existsSync(executable) || update || buildOnly) await downloadDesktop();
 installApplicationLauncher();
 
 if (buildOnly) {

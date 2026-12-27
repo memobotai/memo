@@ -63,6 +63,14 @@ contextBridge.exposeInMainWorld("desktopApi", {
   models: {
     catalog: () => ipcRenderer.invoke("models:catalog"),
   },
+  mcpServers: {
+    list: () => ipcRenderer.invoke("mcp-servers:list"),
+    create: (server: unknown) => ipcRenderer.invoke("mcp-servers:create", server),
+    update: (serverId: string, changes: Record<string, unknown>) =>
+      ipcRenderer.invoke("mcp-servers:update", serverId, changes),
+    delete: (serverId: string) =>
+      ipcRenderer.invoke("mcp-servers:delete", serverId),
+  },
   agents: {
     list: () => ipcRenderer.invoke("agents:list"),
     backends: (options?: { fast?: boolean; refresh?: boolean }) =>
@@ -128,6 +136,9 @@ contextBridge.exposeInMainWorld("desktopApi", {
   pairing: {
     createCode: () => ipcRenderer.invoke("pairing:create-code"),
     revoke: () => ipcRenderer.invoke("pairing:revoke"),
+    listDevices: () => ipcRenderer.invoke("pairing:devices"),
+    revokeDevice: (deviceId: string) =>
+      ipcRenderer.invoke("pairing:revoke-device", deviceId),
   },
   getComposioToolkits: (search = "") =>
     ipcRenderer.invoke("composio:toolkits", search),
@@ -136,6 +147,13 @@ contextBridge.exposeInMainWorld("desktopApi", {
     ipcRenderer.invoke("composio:disconnect", connectionId),
   getComposioKeyStatus: () => ipcRenderer.invoke("composio:key-status"),
   setComposioKey: (key: string) => ipcRenderer.invoke("composio:set-key", key),
+  getGeminiKeyStatus: () => ipcRenderer.invoke("gemini:key-status"),
+  setGeminiKey: (key: string) => ipcRenderer.invoke("gemini:set-key", key),
+  callMemoTool: (request: {
+    tool: string;
+    arguments: Record<string, unknown>;
+    agent: Record<string, unknown>;
+  }) => ipcRenderer.invoke("memo-tools:call", request),
   authorizeComposio: (toolkit: string) =>
     ipcRenderer.invoke("composio:authorize", toolkit),
   traceSpeech: (stage: string) => ipcRenderer.send("speech:trace", stage),
@@ -172,5 +190,6 @@ contextBridge.exposeInMainWorld("desktopApi", {
     setItem: (key: string, value: string) =>
       ipcRenderer.invoke("chat-history:set", key, value),
     removeItem: (key: string) => ipcRenderer.invoke("chat-history:remove", key),
+    version: () => ipcRenderer.invoke("chat-history:version"),
   },
 });

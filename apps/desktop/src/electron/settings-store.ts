@@ -5,6 +5,7 @@ import path from "node:path";
 
 type DesktopSettings = {
   composioKey?: string;
+  geminiKey?: string;
   composioUserId?: string;
   cuaEndpoint?: string;
   cuaToken?: string;
@@ -103,6 +104,16 @@ export function setComposioKey(key: string) {
     ? safeStorage.encryptString(key)
     : Buffer.from(key, "utf8");
   settings.composioKey = data.toString("base64");
+  writeSettings(settings);
+}
+
+export function getGeminiKey() {
+  return decrypt(readSettings().geminiKey);
+}
+
+export function setGeminiKey(key: string) {
+  const settings = readSettings();
+  settings.geminiKey = encrypt(key);
   writeSettings(settings);
 }
 

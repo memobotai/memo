@@ -6,9 +6,15 @@ import {
   ensureGatewayRunning,
   GATEWAY_BASE_URL,
   getGatewayToken,
+  getLanGatewayOrigin,
   restartManagedGateway,
 } from "./gateway-process";
-import { getComposioKey, setComposioKey } from "./settings-store";
+import {
+  getComposioKey,
+  getGeminiKey,
+  setComposioKey,
+  setGeminiKey,
+} from "./settings-store";
 import {
   startDesktopControlIndicator,
   stopDesktopControlIndicator,
@@ -716,6 +722,74 @@ export function registerChatApi() {
     return payload.data;
   });
 
+  ipcMain.handle("mcp-servers:list", async () => {
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/mcp-servers`, {
+      headers: gatewayHeaders(),
+    });
+    const payload = await gatewayPayload(response);
+    const data =
+      payload && typeof payload === "object" && "data" in payload
+        ? payload.data
+        : undefined;
+    if (!response.ok || !Array.isArray(data)) {
+      throw new Error(gatewayError(payload, "Could not load MCP servers."));
+    }
+    return data;
+  });
+
+  ipcMain.handle("mcp-servers:create", async (_event, request: unknown) => {
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/mcp-servers`, {
+      method: "POST",
+      headers: gatewayHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(request),
+    });
+    const payload = await gatewayPayload(response);
+    if (!response.ok) {
+      throw new Error(gatewayError(payload, "Could not add the MCP server."));
+    }
+    return payload;
+  });
+
+  ipcMain.handle(
+    "mcp-servers:update",
+    async (_event, serverId: unknown, changes: unknown) => {
+      if (typeof serverId !== "string" || !serverId.trim()) {
+        throw new Error("Invalid MCP server id.");
+      }
+      await ensureGatewayRunning();
+      const response = await fetch(
+        `${GATEWAY_BASE_URL}/v1/mcp-servers/${encodeURIComponent(serverId)}`,
+        {
+          method: "PATCH",
+          headers: gatewayHeaders({ "Content-Type": "application/json" }),
+          body: JSON.stringify(changes),
+        },
+      );
+      const payload = await gatewayPayload(response);
+      if (!response.ok) {
+        throw new Error(gatewayError(payload, "Could not update the MCP server."));
+      }
+      return payload;
+    },
+  );
+
+  ipcMain.handle("mcp-servers:delete", async (_event, serverId: unknown) => {
+    if (typeof serverId !== "string" || !serverId.trim()) {
+      throw new Error("Invalid MCP server id.");
+    }
+    await ensureGatewayRunning();
+    const response = await fetch(
+      `${GATEWAY_BASE_URL}/v1/mcp-servers/${encodeURIComponent(serverId)}`,
+      { method: "DELETE", headers: gatewayHeaders() },
+    );
+    if (!response.ok) {
+      const payload = await gatewayPayload(response);
+      throw new Error(gatewayError(payload, "Could not delete the MCP server."));
+    }
+  });
+
   ipcMain.handle(
     "agents:backends",
     async (
@@ -840,10 +914,14 @@ export function registerChatApi() {
     if (!response.ok || typeof payload.code !== "string") {
       throw new Error(gatewayError(payload, "Could not create a pairing code."));
     }
+    const gatewayUrl = getLanGatewayOrigin();
+    const pairingLink = `memo://pair?code=${encodeURIComponent(payload.code)}&address=${encodeURIComponent(gatewayUrl)}`;
     return {
       code: payload.code,
       expiresAt:
         typeof payload.expires_at === "number" ? payload.expires_at : null,
+      gatewayUrl,
+      pairingLink,
     };
   });
 
@@ -855,6 +933,57 @@ export function registerChatApi() {
     });
     if (!response.ok) {
       throw new Error("Could not revoke the pairing code.");
+    }
+    return { revoked: true };
+  });
+
+  ipcMain.handle("pairing:devices", async () => {
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/pairing/devices`, {
+      headers: gatewayHeaders(),
+    });
+    const payload = (await gatewayPayload(response)) as { devices?: unknown };
+    if (!response.ok || !Array.isArray(payload.devices)) {
+      throw new Error(
+        gatewayError(payload, "Could not load paired devices."),
+      );
+    }
+    const devices = payload.devices.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const record = item as Record<string, unknown>;
+      if (typeof record.id !== "string" || !record.id) return [];
+      const createdAt =
+        typeof record.created_at === "number" ? record.created_at : null;
+      return [
+        {
+          id: record.id,
+          name:
+            typeof record.name === "string" && record.name.trim()
+              ? record.name.trim()
+              : "Phone",
+          platform:
+            typeof record.platform === "string" ? record.platform : "unknown",
+          createdAt,
+        },
+      ];
+    });
+    return { devices };
+  });
+
+  ipcMain.handle("pairing:revoke-device", async (_event, deviceId: unknown) => {
+    if (typeof deviceId !== "string" || !deviceId.trim()) {
+      throw new Error("Invalid paired device.");
+    }
+    await ensureGatewayRunning();
+    const response = await fetch(
+      `${GATEWAY_BASE_URL}/v1/pairing/devices/${encodeURIComponent(deviceId)}`,
+      { method: "DELETE", headers: gatewayHeaders() },
+    );
+    if (!response.ok) {
+      const payload = await gatewayPayload(response);
+      throw new Error(
+        gatewayError(payload, "Could not revoke device access."),
+      );
     }
     return { revoked: true };
   });
@@ -926,6 +1055,53 @@ export function registerChatApi() {
     setComposioKey(key.trim());
     await restartManagedGateway();
     return { saved: true };
+  });
+  ipcMain.handle("gemini:key-status", () => ({
+    hasKey: Boolean(
+      getGeminiKey() ||
+        process.env.GOOGLE_API_KEY ||
+        process.env.GEMINI_API_KEY,
+    ),
+  }));
+  ipcMain.handle("gemini:set-key", async (_event, key: unknown) => {
+    if (typeof key !== "string" || !key.trim())
+      throw new Error("Enter a Gemini API key.");
+    setGeminiKey(key.trim());
+    await restartManagedGateway();
+    return { saved: true };
+  });
+  ipcMain.handle("memo-tools:call", async (_event, request: unknown) => {
+    if (
+      !request ||
+      typeof request !== "object" ||
+      !("tool" in request) ||
+      typeof request.tool !== "string" ||
+      !("arguments" in request) ||
+      !request.arguments ||
+      typeof request.arguments !== "object" ||
+      Array.isArray(request.arguments) ||
+      !("agent" in request) ||
+      !request.agent ||
+      typeof request.agent !== "object" ||
+      Array.isArray(request.agent)
+    ) {
+      throw new Error("Invalid Memo tool request.");
+    }
+    await ensureGatewayRunning();
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/voice/tools/call`, {
+      method: "POST",
+      headers: gatewayHeaders({
+        "Content-Type": "application/json",
+        "X-Memo-Desktop": "1",
+      }),
+      body: JSON.stringify(request),
+      signal: AbortSignal.timeout(600_000),
+    });
+    const payload = await gatewayPayload(response);
+    if (!response.ok) {
+      throw new Error(gatewayError(payload, "Memo tool call failed."));
+    }
+    return payload;
   });
   ipcMain.handle("composio:authorize", async (_event, toolkit: unknown) => {
     if (typeof toolkit !== "string" || !toolkit)

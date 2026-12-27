@@ -132,6 +132,13 @@ export function registerChatHistory() {
     validateKey(key);
     getDatabase().prepare("DELETE FROM chat_storage WHERE key = ?").run(key);
   });
+
+  ipcMain.handle("chat-history:version", () => {
+    const row = getDatabase()
+      .prepare("PRAGMA data_version")
+      .get() as { data_version?: unknown } | undefined;
+    return typeof row?.data_version === "number" ? row.data_version : 0;
+  });
 }
 
 export function closeChatHistory() {

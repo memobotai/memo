@@ -359,6 +359,81 @@ class GatewayStreamingTests(TestCase):
         tool_names = {tool["name"] for tool in upstream.await_args.args[-1]["tools"]}
         self.assertEqual(tool_names, {"browse_web"})
 
+    def test_gateway_mcp_permission_publishes_to_active_stream(self) -> None:
+        from utils.gateway.cli_runner import (
+            has_permission_channel,
+            register_permission_channel,
+        )
+
+        channel = "cli_test_permission"
+        queue = register_permission_channel(channel)
+        broker = PermissionBroker(timeout_seconds=0.05)
+        settings = GatewaySettings(computer_enabled=True)
+        try:
+            with TestClient(
+                create_app(settings, permission_broker=broker),
+                headers=AUTH_HEADERS,
+            ) as client:
+                response = client.post(
+                    "/v1/mcp/permission",
+                    json={
+                        "request_id": channel,
+                        "tool": "exec",
+                        "command": "hyprctl clients -j",
+                        "cwd": "/tmp",
+                    },
+                )
+        finally:
+            from utils.gateway.cli_runner import _PERMISSION_CHANNELS
+
+            _PERMISSION_CHANNELS.pop(channel, None)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"allowed": False})
+        self.assertTrue(has_permission_channel(channel) is False)
+        event = queue.get_nowait()
+        self.assertEqual(event["type"], "memo.permission.requested")
+        self.assertEqual(event["permission"]["kind"], "computer_control")
+        self.assertEqual(
+            event["permission"]["command"], "hyprctl clients -j"
+        )
+        self.assertEqual(event["permission"]["cwd"], "/tmp")
+
+    def test_gateway_mcp_permission_reuses_turn_approval(self) -> None:
+        from utils.gateway.cli_runner import (
+            clear_permission_channel,
+            grant_permission,
+            has_permission_grant,
+            register_permission_channel,
+        )
+
+        channel = "cli_test_turn_grant"
+        queue = register_permission_channel(channel)
+        grant_permission(channel)
+        broker = Mock(spec=PermissionBroker)
+        settings = GatewaySettings(computer_enabled=True)
+        try:
+            with TestClient(
+                create_app(settings, permission_broker=broker),
+                headers=AUTH_HEADERS,
+            ) as client:
+                response = client.post(
+                    "/v1/mcp/permission",
+                    json={
+                        "request_id": channel,
+                        "tool": "exec",
+                        "command": "hyprctl clients -j",
+                    },
+                )
+        finally:
+            clear_permission_channel(channel)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"allowed": True})
+        broker.create.assert_not_called()
+        self.assertTrue(queue.empty())
+        self.assertFalse(has_permission_grant(channel))
+
     def test_gateway_permission_resolution_requires_desktop_headers(self) -> None:
         broker = Mock(spec=PermissionBroker)
         broker.resolve.return_value = True

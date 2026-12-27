@@ -13,8 +13,13 @@ export function clearPairedGatewayToken() {
   pairedToken = "";
 }
 
+export function gatewayAuthToken(): string {
+  return (
+    pairedToken || process.env.EXPO_PUBLIC_MEMO_GATEWAY_TOKEN?.trim() || ""
+  );
+}
+
 export function gatewayAuthHeaders(): Record<string, string> {
-  const token =
-    pairedToken || process.env.EXPO_PUBLIC_MEMO_GATEWAY_TOKEN?.trim();
+  const token = gatewayAuthToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }

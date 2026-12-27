@@ -80,6 +80,7 @@ function projectRoot() {
     process.env.MEMO_GATEWAY_ROOT,
     process.cwd(),
     app.getAppPath(),
+    path.join(app.getPath("home"), ".memo", "app"),
   ].filter((value): value is string => Boolean(value));
   for (const start of candidates) {
     let current = path.resolve(start);

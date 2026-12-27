@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { LoaderCircleIcon, UsersIcon } from "lucide-react";
+import { CrownIcon, LoaderCircleIcon, UsersIcon } from "lucide-react";
 import { CreateAgentDialog } from "@/agents/create-agent-dialog";
 import { useAgents } from "@/agents/agent-provider";
 import type { AgentProfile } from "@/agents/agent-provider";
 import { AgentAvatar } from "@/agents/agent-activity";
+import { getBotSettings } from "@/agents/bot-settings";
 import { CreateAgentGroupDialog } from "@/agents/create-agent-group-dialog";
 import { EditAgentGroupDialog } from "@/agents/edit-agent-group-dialog";
 import { useAgentGroups } from "@/agents/agent-groups";
@@ -19,14 +20,28 @@ import {
 import { ContextMenu } from "@/components/ui/context-menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { BotSettingsDialog } from "@/components/bot-settings-dialog";
+import { cn } from "@/lib/utils";
 
 function WorkspaceStatusBadge({ scope }: Readonly<{ scope: string }>) {
   const status = useWorkspaceStatus((state) => state.statuses[scope]);
   if (!status || (status.running === 0 && status.unread === 0)) return null;
   if (status.running > 0) {
-    return <span className="ml-auto flex items-center gap-1 text-[10px] text-primary"><LoaderCircleIcon className="size-3 animate-spin" />{status.running}</span>;
+    return (
+      <span className="ml-auto flex items-center gap-1 rounded-full bg-brand/10 px-1.5 py-0.5 text-[10px] text-brand">
+        <LoaderCircleIcon className="size-3 animate-spin" />
+        {status.running}
+      </span>
+    );
   }
-  return <span className={`ml-auto min-w-4 rounded-md px-1 text-center text-[9px] text-primary-foreground ${status.lastResult === "error" ? "bg-destructive" : "bg-primary"}`}>{status.unread}</span>;
+  return (
+    <span
+      className={`ml-auto min-w-4 rounded-full px-1.5 py-0.5 text-center text-[9px] font-medium text-primary-foreground ${
+        status.lastResult === "error" ? "bg-destructive" : "bg-brand"
+      }`}
+    >
+      {status.unread}
+    </span>
+  );
 }
 
 export function AgentSidebarSection({
@@ -85,133 +100,191 @@ export function AgentSidebarSection({
   };
 
   return (
-    <SidebarGroup className="shrink-0 px-2.5 pt-3 pb-2">
-      <SidebarGroupLabel className="flex items-center justify-between font-mono text-[11px] font-medium text-muted-foreground">
-        <span>agents</span>
+    <SidebarGroup className="shrink-0 px-2 pt-2 pb-2">
+      <SidebarGroupLabel className="flex items-center justify-between px-1 font-mono text-[11px] font-medium text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          agents
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[9px] font-medium tabular-nums text-muted-foreground">
+            {visibleAgents.length}
+          </span>
+        </span>
         <CreateAgentDialog />
       </SidebarGroupLabel>
       <SidebarGroupContent>
         <SidebarMenu className="gap-1">
-          {visibleAgents.map((agent) => (
-            <SidebarMenuItem key={agent.id}>
-              <ContextMenu
-                items={[
-                  {
-                    label: "Edit settings",
-                    onClick: () => {
-                      if (agent.builtIn) {
-                        setBotSettingsAgentId(agent.id);
-                      } else {
-                        setEditingAgent(agent);
-                      }
+          {visibleAgents.map((agent) => {
+            const active = agent.id === activeAgent.id;
+            const settings = getBotSettings(agent);
+            return (
+              <SidebarMenuItem key={agent.id}>
+                <ContextMenu
+                  items={[
+                    {
+                      label: "Edit settings",
+                      onClick: () => {
+                        if (agent.builtIn) {
+                          setBotSettingsAgentId(agent.id);
+                        } else {
+                          setEditingAgent(agent);
+                        }
+                      },
                     },
-                  },
-                  {
-                    label: "Bot settings",
-                    onClick: () => setBotSettingsAgentId(agent.id),
-                  },
-                  {
-                    label: agent.isChiefOfStaff
-                      ? "Current Chief of Staff"
-                      : "Make Chief of Staff",
-                    onClick: () => void makeChief(agent),
-                    disabled: agent.isChiefOfStaff || agent.id === "memo",
-                  },
-                  {
-                    label: "Duplicate",
-                    onClick: () =>
-                      void duplicateAgent(agent.id).catch((reason: unknown) =>
-                        window.alert(
-                          reason instanceof Error
-                            ? reason.message
-                            : "Could not duplicate the agent.",
+                    {
+                      label: "Bot settings",
+                      onClick: () => setBotSettingsAgentId(agent.id),
+                    },
+                    {
+                      label: agent.isChiefOfStaff
+                        ? "Current Chief of Staff"
+                        : "Make Chief of Staff",
+                      onClick: () => void makeChief(agent),
+                      disabled: agent.isChiefOfStaff || agent.id === "memo",
+                    },
+                    {
+                      label: "Duplicate",
+                      onClick: () =>
+                        void duplicateAgent(agent.id).catch((reason: unknown) =>
+                          window.alert(
+                            reason instanceof Error
+                              ? reason.message
+                              : "Could not duplicate the agent.",
+                          ),
                         ),
-                      ),
-                  },
-                  {
-                    label: "Delete",
-                    onClick: () =>
-                      setPendingDelete({
-                        type: "agent",
-                        id: agent.id,
-                        name: agent.name,
-                      }),
-                    disabled: agent.builtIn,
-                    destructive: true,
-                  },
-                ]}
-              >
-                <SidebarMenuButton
-                  isActive={agent.id === activeAgent.id}
-                  aria-pressed={agent.id === activeAgent.id}
-                  onClick={() => chooseAgent(agent.id)}
-                  className="h-10 gap-1.5 rounded-sm py-1 pr-6 pl-1.5 data-active:bg-muted data-active:text-foreground data-active:ring-0"
-                  tooltip={`${agent.name} — ${agent.role}`}
+                    },
+                    {
+                      label: "Delete",
+                      onClick: () =>
+                        setPendingDelete({
+                          type: "agent",
+                          id: agent.id,
+                          name: agent.name,
+                        }),
+                      disabled: agent.builtIn,
+                      destructive: true,
+                    },
+                  ]}
                 >
-                  <AgentAvatar
-                    agentId={agent.id}
-                    body={agent.body}
-                    color={agent.color}
-                    className="mx-1 size-5"
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">
-                      {agent.name}
+                  <SidebarMenuButton
+                    isActive={active}
+                    aria-pressed={active}
+                    onClick={() => chooseAgent(agent.id)}
+                    className={cn(
+                      "h-auto min-h-12 gap-2.5 rounded-2xl border p-1.5 text-left transition-colors data-active:ring-0",
+                      active
+                        ? "border-brand/40 bg-card text-foreground data-active:bg-card data-active:text-foreground"
+                        : "border-transparent hover:border-border/60 hover:bg-muted/45",
+                    )}
+                    tooltip={`${agent.name} — ${agent.role}`}
+                  >
+                    <span
+                      className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-xl ring-1 transition-colors",
+                        active
+                          ? "bg-brand/10 ring-brand/20"
+                          : "bg-muted/50 ring-border/40",
+                      )}
+                    >
+                      <AgentAvatar
+                        agentId={agent.id}
+                        body={agent.body}
+                        color={agent.color}
+                        className="size-6"
+                      />
                     </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {agent.role}
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1">
+                        <span className="block truncate text-sm font-medium">
+                          {agent.name}
+                        </span>
+                        {agent.isChiefOfStaff && (
+                          <CrownIcon className="size-3 shrink-0 text-brand" />
+                        )}
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted-foreground">
+                        <span className="truncate">{agent.role}</span>
+                        <span className="rounded-full bg-muted/70 px-1 font-mono text-[9px]">
+                          /{settings.command}
+                        </span>
+                      </span>
                     </span>
-                  </span>
-                  <WorkspaceStatusBadge scope={`agent.${agent.id}`} />
-                </SidebarMenuButton>
-              </ContextMenu>
-            </SidebarMenuItem>
-          ))}
+                    <WorkspaceStatusBadge scope={`agent.${agent.id}`} />
+                  </SidebarMenuButton>
+                </ContextMenu>
+              </SidebarMenuItem>
+            );
+          })}
           {visibleAgents.length === 0 && (
-            <li className="px-2 py-4 text-center text-xs text-muted-foreground">
+            <li className="mx-1 rounded-2xl border border-dashed border-border/70 bg-muted/15 px-3 py-4 text-center text-[11px] text-muted-foreground">
               No matching agents
             </li>
           )}
         </SidebarMenu>
-        <div className="mt-4 flex items-center justify-between px-2 font-mono text-[11px] font-medium text-muted-foreground">
-          <span>groups</span>
+        <div className="mt-4 flex items-center justify-between px-1 font-mono text-[11px] font-medium text-muted-foreground">
+          <span className="flex items-center gap-1.5">
+            <UsersIcon className="size-3.5" />
+            groups
+          </span>
           <CreateAgentGroupDialog />
         </div>
         <SidebarMenu className="mt-1 gap-1">
-          {groups.map((group) => (
-            <SidebarMenuItem key={group.id}>
-              <ContextMenu
-                items={[
-                  {
-                    label: "Edit group",
-                    onClick: () => selectGroup(group.id),
-                  },
-                  {
-                    label: "Delete group",
-                    onClick: () =>
-                      setPendingDelete({
-                        type: "group",
-                        id: group.id,
-                        name: group.name,
-                      }),
-                    destructive: true,
-                  },
-                ]}
-              >
-                <SidebarMenuButton
-                  isActive={group.id === activeGroup?.id}
-                  onClick={() => selectGroup(group.id)}
-                  className="h-10 rounded-sm data-active:bg-muted data-active:text-foreground data-active:ring-0"
-                  tooltip={`${group.name} — ${group.memberIds.length} agents`}
+          {groups.map((group) => {
+            const active = group.id === activeGroup?.id;
+            return (
+              <SidebarMenuItem key={group.id}>
+                <ContextMenu
+                  items={[
+                    {
+                      label: "Edit group",
+                      onClick: () => selectGroup(group.id),
+                    },
+                    {
+                      label: "Delete group",
+                      onClick: () =>
+                        setPendingDelete({
+                          type: "group",
+                          id: group.id,
+                          name: group.name,
+                        }),
+                      destructive: true,
+                    },
+                  ]}
                 >
-                  <UsersIcon className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                  <WorkspaceStatusBadge scope={`group.${group.id}`} />
-                </SidebarMenuButton>
-              </ContextMenu>
-              <EditAgentGroupDialog group={group} />
-            </SidebarMenuItem>
-          ))}
+                  <SidebarMenuButton
+                    isActive={active}
+                    onClick={() => selectGroup(group.id)}
+                    className={cn(
+                      "h-auto min-h-11 gap-2.5 rounded-2xl border p-1.5 text-left transition-colors data-active:ring-0",
+                      active
+                        ? "border-brand/40 bg-card text-foreground data-active:bg-card data-active:text-foreground"
+                        : "border-transparent hover:border-border/60 hover:bg-muted/45",
+                    )}
+                    tooltip={`${group.name} — ${group.memberIds.length} agents`}
+                  >
+                    <span
+                      className={cn(
+                        "flex size-8 shrink-0 items-center justify-center rounded-xl ring-1",
+                        active
+                          ? "bg-brand/10 text-brand ring-brand/20"
+                          : "bg-muted/50 text-muted-foreground ring-border/40",
+                      )}
+                    >
+                      <UsersIcon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
+                        {group.name}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground">
+                        {group.memberIds.length} agents
+                      </span>
+                    </span>
+                    <WorkspaceStatusBadge scope={`group.${group.id}`} />
+                  </SidebarMenuButton>
+                </ContextMenu>
+                <EditAgentGroupDialog group={group} />
+              </SidebarMenuItem>
+            );
+          })}
         </SidebarMenu>
       </SidebarGroupContent>
       {botSettingsAgentId && (

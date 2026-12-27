@@ -35,6 +35,23 @@ class HealthTests(unittest.TestCase):
             response.headers["access-control-allow-headers"].lower(),
         )
 
+    def test_phone_web_preview_can_reach_gateway(self) -> None:
+        with TestClient(create_app(GatewaySettings()), headers=AUTH_HEADERS) as client:
+            response = client.options(
+                "/v1/agents",
+                headers={
+                    "Origin": "http://localhost:8081",
+                    "Access-Control-Request-Method": "GET",
+                    "Access-Control-Request-Headers": "authorization",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.headers["access-control-allow-origin"],
+            "http://localhost:8081",
+        )
+
     def test_readiness_reports_provider_state_without_credentials(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             auth_file = Path(directory, "missing.json")

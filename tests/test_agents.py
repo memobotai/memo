@@ -163,6 +163,75 @@ class AgentStoreTests(TestCase):
             self.assertEqual(client.delete(f"/v1/agents/{agent_id}").status_code, 204)
             self.assertEqual(client.delete("/v1/agents/memo").status_code, 409)
 
+    def test_agent_avatar_url_is_persisted_updated_and_cleared(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "agents.json"
+            avatar = "data:image/webp;base64,AAAA"
+            store = AgentStore(path)
+            created = store.create(
+                {
+                    "name": "Analyst",
+                    "role": "Analyst",
+                    "instructions": "Analyze data.",
+                    "cli": "codex",
+                    "model": "gpt-5.6-luna",
+                    "color": "blue",
+                    "avatarUrl": avatar,
+                }
+            )
+            self.assertEqual(created["avatarUrl"], avatar)
+            self.assertEqual(AgentStore(path).list()[0]["avatarUrl"], avatar)
+            updated = store.update(
+                created["id"], {"avatarUrl": "https://example.com/avatar.png"}
+            )
+            self.assertEqual(
+                updated["avatarUrl"], "https://example.com/avatar.png"
+            )
+            cleared = store.update(created["id"], {"avatarUrl": None})
+            self.assertNotIn("avatarUrl", cleared)
+            self.assertNotIn("avatarUrl", AgentStore(path).list()[0])
+            with self.assertRaises(ValueError):
+                store.create(
+                    {
+                        "name": "Unsafe",
+                        "role": "Worker",
+                        "instructions": "Work.",
+                        "cli": "codex",
+                        "model": "gpt-5.6-luna",
+                        "color": "blue",
+                        "avatarUrl": "javascript:alert(1)",
+                    }
+                )
+
+    def test_agent_avatar_url_is_returned_by_the_agents_api(self) -> None:
+        with TestClient(
+            create_app(GatewaySettings(), agent_store=AgentStore()),
+            headers=AUTH_HEADERS,
+        ) as client:
+            avatar = "data:image/webp;base64,BBBB"
+            created = client.post(
+                "/v1/agents",
+                json={
+                    "name": "Researcher",
+                    "role": "Researcher",
+                    "instructions": "Research topics.",
+                    "cli": "codex",
+                    "model": "gpt-5.6-luna",
+                    "color": "green",
+                    "avatarUrl": avatar,
+                },
+            )
+            self.assertEqual(created.status_code, 201)
+            agent_id = created.json()["id"]
+            profiles = client.get("/v1/agents").json()["data"]
+            profile = next(item for item in profiles if item["id"] == agent_id)
+            self.assertEqual(profile["avatarUrl"], avatar)
+            cleared = client.patch(
+                f"/v1/agents/{agent_id}", json={"avatarUrl": ""}
+            )
+            self.assertEqual(cleared.status_code, 200)
+            self.assertNotIn("avatarUrl", cleared.json())
+
     def test_composio_session_tools_and_execution_api(self) -> None:
         class Session:
             session_id = "session_1"

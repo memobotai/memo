@@ -19,6 +19,8 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /fail_on_unmatched_files: true/);
   assert.match(workflow, /contents: write/);
   assert.match(workflow, /bundle\/msi\/\*\.msi/);
+  assert.match(workflow, /BUNDLE_DIR=.*Memo-\*/);
+  assert.match(workflow, /dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.tar\.gz/);
   assert.match(workflow, /Release tag contains unsupported characters/);
 });
 
@@ -46,9 +48,16 @@ test("installers clone Memo into the managed app directory", () => {
   assert.match(posix, /uv sync --locked/);
   assert.match(posix, /pnpm install --frozen-lockfile/);
   assert.match(posix, /portaudio/);
+  assert.match(posix, /releases\/latest\/download/);
+  assert.match(posix, /memo-desktop-\$\{MEMO_PLATFORM\}-\$\{MEMO_ARCH\}\.tar\.gz/);
+  assert.match(posix, /MEMO_DESKTOP_BUNDLE/);
+  assert.match(posix, /tar -xzf/);
   assert.match(posix, /MEMO_BIN}\/memo/);
   assert.match(posix, /\.memo\/bin/);
-  assert.doesNotMatch(posix, /memo-desktop/);
+  assert.match(windows, /releases\/latest\/download/);
+  assert.match(windows, /memo-desktop-win32-\$MemoArch\.tar\.gz/);
+  assert.match(windows, /Memo-win32-\$MemoArch/);
+  assert.match(windows, /tar\.exe -xzf/);
   assert.match(pyproject, /^memo = "utils\.cli:main"$/m);
   assert.doesNotMatch(`${windows}\n${posix}\n${pyproject}`, /memo-legacy/);
 });
@@ -63,12 +72,15 @@ test("Windows registers Memo as an installed app with safe removal", () => {
   assert.match(uninstaller, /memo-uninstall-/);
 });
 
-test("memo desktop builds on demand and installs an application launcher", () => {
-  assert.match(desktop, /@memo\/desktop.*package/s);
-  assert.match(desktop, /\.memo-source-revision/);
+test("memo desktop uses the compiled release app in ~/.memo/bin and installs an application launcher", () => {
+  assert.doesNotMatch(desktop, /@memo\/desktop.*package/s);
+  assert.match(desktop, /releases\/latest\/download/);
+  assert.match(desktop, /memo-desktop-/);
+  assert.match(desktop, /\.memo-desktop-release/);
   assert.match(desktop, /install-start-menu\.ps1/);
   assert.match(desktop, /memo\.desktop/);
   assert.match(desktop, /Memo\.app/);
   assert.match(desktop, /--build-only/);
   assert.match(desktop, /--wait-for-pid/);
+  assert.match(desktop, /--update/);
 });

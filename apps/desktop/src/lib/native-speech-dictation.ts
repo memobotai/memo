@@ -1,4 +1,9 @@
 import type { DictationAdapter } from "@assistant-ui/react";
+import {
+  describeMicrophoneError,
+  getSavedMicrophoneId,
+  microphoneConstraints,
+} from "@/lib/audio-input";
 
 type MeterSnapshot = {
   phase: "idle" | "listening" | "loading" | "transcribing" | "error";
@@ -74,6 +79,8 @@ class GatewayDictationAdapter implements DictationAdapter {
     let speechCandidateAt = 0;
     let silenceStartedAt = 0;
     let hasSpoken = false;
+    let preparedReady = false;
+    let prepareError: unknown;
     const floorSamples: number[] = [];
 
     const cleanup = () => {
@@ -88,7 +95,12 @@ class GatewayDictationAdapter implements DictationAdapter {
       ended = true;
       cleanup();
       session.status = { type: "ended", reason: "error" };
-      const message = error instanceof Error ? error.message : String(error);
+      const message =
+        error instanceof DOMException
+          ? describeMicrophoneError(error)
+          : error instanceof Error
+            ? error.message
+            : String(error);
       setMeter({ phase: "error", volume: 0, message });
       console.error("Gateway speech transcription failed:", error);
     };
@@ -102,14 +114,19 @@ class GatewayDictationAdapter implements DictationAdapter {
       setMeter({
         phase: "transcribing",
         volume: 0,
-        message: "Sending audio to Memo gateway…",
+        message: preparedReady
+          ? "Sending audio to Memo gateway…"
+          : "Preparing speech model (first use can take a minute)…",
       });
       window.desktopApi.traceSpeech(
         `dictation.invoke-transcribe bytes=${blob.size}`,
       );
       const extension = mimeType.includes("ogg") ? "ogg" : "webm";
+      const audio = await blobToBase64(blob);
+      await prepared;
+      if (prepareError) throw prepareError;
       const { text } = await window.desktopApi.transcribeSpeech({
-        audio: await blobToBase64(blob),
+        audio,
         mimeType,
         filename: `recording.${extension}`,
       });
@@ -177,18 +194,18 @@ class GatewayDictationAdapter implements DictationAdapter {
     };
 
     setMeter({ phase: "loading", volume: 0, message: "Opening microphone…" });
-    void window.desktopApi
+    // Prepare the speech model in parallel with opening the microphone so the
+    // permission prompt and recording start immediately.
+    const prepared = window.desktopApi
       .prepareSpeech()
-      .then(() =>
-        navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-          },
-        }),
-      )
+      .then(() => {
+        preparedReady = true;
+      })
+      .catch((error: unknown) => {
+        prepareError = error;
+      });
+    void navigator.mediaDevices
+      .getUserMedia({ audio: microphoneConstraints(getSavedMicrophoneId()) })
       .then(async (mediaStream) => {
         if (ended) {
           mediaStream.getTracks().forEach((track) => track.stop());

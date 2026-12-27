@@ -5,6 +5,20 @@ MEMO_ROOT="${HOME}/.memo"
 MEMO_APP="${MEMO_ROOT}/app"
 MEMO_BIN="${MEMO_ROOT}/bin"
 REPOSITORY="https://github.com/jsah-mc/memo.git"
+MEMO_RELEASES_URL="${MEMO_RELEASES_URL:-https://github.com/jsah-mc/memo/releases/latest/download}"
+
+case "$(uname -s)" in
+  Linux) MEMO_PLATFORM="linux" ;;
+  Darwin) MEMO_PLATFORM="darwin" ;;
+  *) echo "Memo does not support this operating system: $(uname -s)." >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) MEMO_ARCH="x64" ;;
+  arm64|aarch64) MEMO_ARCH="arm64" ;;
+  *) echo "Memo does not support this architecture: $(uname -m)." >&2; exit 1 ;;
+esac
+MEMO_DESKTOP_BUNDLE="Memo-${MEMO_PLATFORM}-${MEMO_ARCH}"
+MEMO_DESKTOP_ASSET="memo-desktop-${MEMO_PLATFORM}-${MEMO_ARCH}.tar.gz"
 
 command -v git >/dev/null 2>&1 || { echo "Git is required. Install Git and retry." >&2; exit 1; }
 
@@ -51,6 +65,21 @@ fi
 
 install_audio_dependencies
 mkdir -p "${MEMO_ROOT}" "${MEMO_BIN}"
+
+echo "Downloading Memo desktop..."
+MEMO_DESKTOP_ARCHIVE="$(mktemp "${TMPDIR:-/tmp}/memo-desktop.XXXXXX")"
+trap 'rm -f "${MEMO_DESKTOP_ARCHIVE}"' EXIT
+if ! curl -fsSL "${MEMO_RELEASES_URL}/${MEMO_DESKTOP_ASSET}" -o "${MEMO_DESKTOP_ARCHIVE}"; then
+  echo "Could not download the Memo desktop app from GitHub." >&2
+  exit 1
+fi
+rm -rf "${MEMO_BIN}/${MEMO_DESKTOP_BUNDLE}"
+tar -xzf "${MEMO_DESKTOP_ARCHIVE}" -C "${MEMO_BIN}"
+if [ ! -d "${MEMO_BIN}/${MEMO_DESKTOP_BUNDLE}" ]; then
+  echo "The Memo desktop download did not contain ${MEMO_DESKTOP_BUNDLE}." >&2
+  exit 1
+fi
+
 if [ -d "${MEMO_APP}/.git" ]; then
   git -C "${MEMO_APP}" fetch --tags origin
   git -C "${MEMO_APP}" pull --ff-only
@@ -83,6 +112,25 @@ exec uv run memo "\$@"
 EOF
 chmod +x "${MEMO_BIN}/memo"
 
+SERVICE_CHOICE="${MEMO_ENABLE_GATEWAY_SERVICE:-}"
+if [ -z "${SERVICE_CHOICE}" ]; then
+  printf "Start the Memo gateway automatically when you sign in? [y/N] "
+  if [ -r /dev/tty ]; then
+    read -r SERVICE_CHOICE </dev/tty || SERVICE_CHOICE=""
+  else
+    SERVICE_CHOICE=""
+    printf "\n"
+  fi
+fi
+case "${SERVICE_CHOICE}" in
+  1|[Yy]|[Yy][Ee][Ss])
+    uv run memo gateway service enable
+    ;;
+  *)
+    echo "Gateway auto-start was not enabled. Run 'memo gateway service enable' later."
+    ;;
+esac
+
 PATH_LINE='export PATH="$HOME/.memo/bin:$PATH"'
 add_path_to_profile() {
   profile="$1"
@@ -92,5 +140,5 @@ add_path_to_profile() {
 add_path_to_profile "${HOME}/.profile"
 if [ "$(uname -s)" = "Darwin" ]; then add_path_to_profile "${HOME}/.zprofile"; fi
 
-echo "Memo CLI installed in ${MEMO_APP} and added to PATH."
-echo "Open a new terminal and run 'memo'. Run 'memo desktop' to build and launch the desktop app."
+echo "Memo installed in ${MEMO_APP} and added to PATH."
+echo "Open a new terminal and run 'memo'. Run 'memo desktop' to launch the desktop app."

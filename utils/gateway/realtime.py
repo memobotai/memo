@@ -4,96 +4,143 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from typing import Any
 
 import websockets
+from fastapi import WebSocket
 
-GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-GEMINI_MODEL = os.environ.get("GEMINI_LIVE_MODEL", "gemini-2.0-flash-exp")
+logger = logging.getLogger("memo.realtime")
+
+GEMINI_WS_URL = (
+    "wss://generativelanguage.googleapis.com/ws/"
+    "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+)
+DEFAULT_LIVE_MODEL = "gemini-3.8-live"
 
 
-async def proxy_realtime_websocket(client_ws: websockets.WebSocketServerProtocol) -> None:
-    """Proxy a WebSocket connection to Google Gemini Live API."""
-    if not GOOGLE_API_KEY:
-        await client_ws.close(4001, "GOOGLE_API_KEY is required")
+def _api_key() -> str:
+    return (
+        os.environ.get("GOOGLE_API_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or ""
+    ).strip()
+
+
+def _live_model(_value: Any = None) -> str:
+    """Pin Gemini Live to the gateway model, independent of client input."""
+    model = (
+        os.environ.get("GEMINI_LIVE_MODEL", DEFAULT_LIVE_MODEL).strip()
+        or DEFAULT_LIVE_MODEL
+    )
+    if model.startswith("projects/"):
+        return model
+    if not model.startswith("models/"):
+        model = f"models/{model}"
+    return model
+
+
+def normalize_client_message(message: str) -> str:
+    """Apply the gateway live model to the initial Gemini setup message."""
+    try:
+        data = json.loads(message)
+    except json.JSONDecodeError:
+        return message
+    if not isinstance(data, dict):
+        return message
+    setup = data.get("setup")
+    if isinstance(setup, dict):
+        setup["model"] = _live_model(setup.get("model"))
+        return json.dumps(data)
+    return message
+
+
+async def _safe_close(client_ws: WebSocket, code: int, reason: str) -> None:
+    try:
+        await client_ws.close(code=code, reason=reason[:120])
+    except Exception:
+        pass
+
+
+async def proxy_realtime_websocket(client_ws: WebSocket) -> None:
+    """Proxy a FastAPI WebSocket connection to Google Gemini Live."""
+    api_key = _api_key()
+    if not api_key:
+        await _safe_close(client_ws, 4001, "GOOGLE_API_KEY is required")
         return
 
-    # Google Gemini Live WebSocket endpoint
-    # Format: wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=...
-    realtime_url = f"wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={GOOGLE_API_KEY}"
-
+    realtime_url = f"{GEMINI_WS_URL}?key={api_key}"
     try:
-        async with websockets.connect(realtime_url) as server_ws:
-            # Start bidirectional relay
+        async with websockets.connect(
+            realtime_url,
+            max_size=16 * 1024 * 1024,
+            ping_interval=20,
+            ping_timeout=20,
+        ) as server_ws:
             client_task = asyncio.create_task(
-                client_to_server(client_ws, server_ws)
+                _client_to_server(client_ws, server_ws)
             )
             server_task = asyncio.create_task(
-                server_to_client(server_ws, client_ws)
+                _server_to_client(server_ws, client_ws)
             )
-
-            # Wait for either direction to close
             done, pending = await asyncio.wait(
-                [client_task, server_task],
+                {client_task, server_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-
-            # Cancel the other task
             for task in pending:
                 task.cancel()
-                try:
-                    await task
-                except asyncio.CancelledError:
-                    pass
-
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                exc = task.exception()
+                if exc is not None and not isinstance(
+                    exc, websockets.exceptions.ConnectionClosed
+                ):
+                    raise exc
     except websockets.exceptions.WebSocketException as exc:
-        await client_ws.close(4002, f"WebSocket error: {exc}")
+        logger.warning("Gemini Live connection failed: %s", exc)
+        await _safe_close(client_ws, 4002, f"Gemini Live error: {exc}")
     except Exception as exc:
-        await client_ws.close(4003, f"Server error: {exc}")
+        logger.exception("Gemini Live proxy failed")
+        await _safe_close(client_ws, 4003, f"Gemini Live proxy error: {exc}")
 
 
-async def client_to_server(
-    client_ws: websockets.WebSocketServerProtocol,
-    server_ws: websockets.WebSocketClientProtocol,
-) -> None:
-    """Forward messages from client to OpenAI Realtime API."""
+async def _client_to_server(client_ws: WebSocket, server_ws: Any) -> None:
+    """Forward browser frames to Gemini Live and pin the live model."""
     try:
-        async for message in client_ws:
-            # Validate JSON if it's a text message
-            if isinstance(message, str):
-                try:
-                    data = json.loads(message)
-                    # Optionally intercept/modify events here
-                    message = json.dumps(data)
-                except json.JSONDecodeError:
-                    pass  # Forward non-JSON as-is
-
-            await server_ws.send(message)
+        while True:
+            frame = await client_ws.receive()
+            if frame["type"] == "websocket.disconnect":
+                break
+            text = frame.get("text")
+            if text is not None:
+                await server_ws.send(normalize_client_message(text))
+                continue
+            data = frame.get("bytes")
+            if data is not None:
+                await server_ws.send(data)
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
-        await server_ws.close()
+        try:
+            await server_ws.close()
+        except Exception:
+            pass
 
 
-async def server_to_client(
-    server_ws: websockets.WebSocketClientProtocol,
-    client_ws: websockets.WebSocketServerProtocol,
-) -> None:
-    """Forward messages from OpenAI Realtime API to client."""
+async def _server_to_client(server_ws: Any, client_ws: WebSocket) -> None:
+    """Forward Gemini Live frames to the browser."""
     try:
         async for message in server_ws:
-            # Validate JSON if it's a text message
-            if isinstance(message, str):
+            if isinstance(message, (bytes, bytearray)):
+                raw = bytes(message)
                 try:
-                    data = json.loads(message)
-                    # Optionally intercept/modify events here
-                    message = json.dumps(data)
-                except json.JSONDecodeError:
-                    pass  # Forward non-JSON as-is
-
-            await client_ws.send(message)
+                    await client_ws.send_text(raw.decode("utf-8"))
+                except UnicodeDecodeError:
+                    await client_ws.send_bytes(raw)
+            else:
+                await client_ws.send_text(str(message))
     except websockets.exceptions.ConnectionClosed:
         pass
     finally:
-        await client_ws.close()
+        await _safe_close(client_ws, 1000, "Gemini Live session ended")

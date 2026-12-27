@@ -110,9 +110,10 @@ export function SettingsDialog({
                 {section === "agents" &&
                   "Connect and inspect AI agent runtimes."}
                 {section === "keys" && "Manage encrypted service credentials."}
-                {section === "apps" && "Connect external apps and services."}
+                {section === "apps" &&
+                  "Connect external apps and add custom MCP servers."}
                 {section === "devices" &&
-                  "Pair a phone or web app with a one-time code."}
+                  "Pair a phone by scanning a QR code."}
               </DialogDescription>
             </DialogHeader>
             {section === "general" && <SystemHealthPanel />}

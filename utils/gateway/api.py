@@ -35,16 +35,21 @@ from utils.tools.computer_turn import agent_tool_events
 from utils.tools.permissions import PermissionBroker
 from utils.tools.openai_speech import OpenAI_STT, OpenAI_TTS
 from utils.tools.stt import STT as LocalWhisperSTT
+from utils.tools.tts import TTS as LocalPocketTTS
 
 from .access_log import QuietPathAccessLogFilter
 from .agents import AgentStore
 from .auth import (
     GatewayAuthMiddleware,
+    create_device_token,
     create_pairing_code,
+    list_paired_devices,
     redeem_pairing_code,
     resolve_gateway_token,
+    revoke_paired_device,
     revoke_pairing_code,
 )
+from . import chat_history
 from .chat import (
     chat_chunk,
     chat_to_responses,
@@ -54,6 +59,7 @@ from .chat import (
 from .cli_backends import CLI_BACKENDS, validate_agent_config
 from .composio_tools import ComposioTools
 from .composio_turn import composio_tool_turn
+from .mcp_servers import McpServerStore
 from .router import ModelRouter
 from .sdk import ModelSDK
 from .settings import GatewaySettings
@@ -61,6 +67,27 @@ from .settings import GatewaySettings
 # Model ids already qualified for a direct provider (`openrouter/...`,
 # `chatgpt/...`) bypass CLI-backend prefixing.
 _MODEL_PROVIDER_PREFIXES = set(PROVIDERS) | {"chatgpt"}
+
+
+def _synthesize_speech(tool: Any, text: str) -> bytes:
+    synthesize_bytes = getattr(tool, "synthesize_bytes", None)
+    if callable(synthesize_bytes):
+        data = synthesize_bytes(text)
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+    result = tool.synthesize(text)
+    if isinstance(result, (bytes, bytearray)):
+        return bytes(result)
+    if isinstance(result, (str, Path)):
+        path = Path(result)
+        try:
+            return path.read_bytes()
+        finally:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+    raise RuntimeError("Speech synthesis returned no audio.")
 
 
 def _composio_scope(payload: object) -> tuple[str, list[str]]:
@@ -86,6 +113,7 @@ def create_app(
     tts_tool: OpenAI_TTS | None = None,
     agent_store: AgentStore | None = None,
     composio_tools: ComposioTools | None = None,
+    mcp_server_store: McpServerStore | None = None,
 ) -> FastAPI:
     web_tool = browser_tool or BrowserUseTool()
     approvals = permission_broker or PermissionBroker()
@@ -111,6 +139,11 @@ def create_app(
         else Path.home() / ".memo" / "agents.json"
     )
     agents.ensure_default_agents()
+    mcp_servers = mcp_server_store or McpServerStore(
+        Path(os.environ["MEMO_MCP_SERVER_STORE"])
+        if os.environ.get("MEMO_MCP_SERVER_STORE")
+        else Path.home() / ".memo" / "mcp-servers.json"
+    )
     composio = composio_tools or ComposioTools()
     computer_tools: dict[str, ComputerSandboxTool] = {}
 
@@ -223,6 +256,12 @@ def create_app(
     ):
         route = router.route(payload)
         agent = payload.get("memo_agent")
+        if isinstance(agent, dict) and isinstance(
+            agent.get("allowedMcpServers"), list
+        ):
+            resolved_mcp = mcp_servers.resolve(agent.get("allowedMcpServers"))
+            if resolved_mcp:
+                agent = {**agent, "mcpServers": resolved_mcp}
 
         routed_payload = dict(payload)
         if isinstance(agent, dict):
@@ -274,7 +313,12 @@ def create_app(
             from .cli_runner import CLISDK
 
             if cli_backend in RUNNER_BACKENDS:
-                sdk = CLISDK(cli_backend, primary_model, agent=agent)
+                sdk = CLISDK(
+                    cli_backend,
+                    primary_model,
+                    agent=agent,
+                    interactive_permissions=interactive_permissions,
+                )
             else:
                 sdk = ModelSDK(primary_model, api_base=settings.upstream_api_base)
             return await dispatch_response(
@@ -302,7 +346,12 @@ def create_app(
                 )
                 try:
                     return await dispatch_response(
-                        CLISDK(cli_backend, cli_model, agent=agent),
+                        CLISDK(
+                            cli_backend,
+                            cli_model,
+                            agent=agent,
+                            interactive_permissions=interactive_permissions,
+                        ),
                         routed_payload,
                         allow_browser=allow_browser,
                         allow_computer=allow_computer,
@@ -384,8 +433,10 @@ def create_app(
         allow_origins=[
             "http://localhost:5173",
             "http://127.0.0.1:5173",
+            "http://localhost:8081",
+            "http://127.0.0.1:8081",
         ],
-        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "Accept",
             "Authorization",
@@ -407,7 +458,7 @@ def create_app(
 
     @app.post("/v1/pair")
     async def pair_device(request: Request) -> dict[str, Any]:
-        """Redeem a pairing code for the gateway token (rate limited)."""
+        """Redeem a pairing code for a device token (rate limited)."""
         try:
             payload = await request.json()
         except ValueError:
@@ -424,7 +475,10 @@ def create_app(
             raise HTTPException(
                 status_code=401, detail="Invalid or expired pairing code."
             )
-        return {"token": resolve_gateway_token()}
+        name = payload.get("name") if isinstance(payload, dict) else ""
+        platform = payload.get("platform") if isinstance(payload, dict) else ""
+        token, _device = create_device_token(name=name, platform=platform)
+        return {"token": token}
 
     @app.post("/v1/pairing/codes", status_code=201)
     async def issue_pairing_code() -> dict[str, Any]:
@@ -434,6 +488,19 @@ def create_app(
     @app.delete("/v1/pairing/codes", status_code=204)
     async def cancel_pairing_code() -> Response:
         revoke_pairing_code()
+        return Response(status_code=204)
+
+    @app.get("/v1/pairing/devices")
+    async def paired_devices() -> dict[str, Any]:
+        return {"devices": await run_in_threadpool(list_paired_devices)}
+
+    @app.delete("/v1/pairing/devices/{device_id}", status_code=204)
+    async def revoke_paired_device_access(device_id: str) -> Response:
+        revoked = await run_in_threadpool(revoke_paired_device, device_id)
+        if not revoked:
+            raise HTTPException(
+                status_code=404, detail="Paired device not found."
+            )
         return Response(status_code=204)
 
     @app.get("/health/readiness")
@@ -554,6 +621,88 @@ def create_app(
             raise HTTPException(status_code=404, detail="Agent not found") from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/v1/mcp-servers")
+    async def list_mcp_servers() -> dict[str, Any]:
+        return {"object": "list", "data": mcp_servers.list()}
+
+    @app.post("/v1/mcp-servers", status_code=201)
+    async def create_mcp_server(request: Request) -> dict[str, Any]:
+        try:
+            return mcp_servers.create(await request.json())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.patch("/v1/mcp-servers/{server_id}")
+    async def update_mcp_server(server_id: str, request: Request) -> dict[str, Any]:
+        try:
+            return mcp_servers.update(server_id, await request.json())
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="MCP server not found") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.delete("/v1/mcp-servers/{server_id}", status_code=204)
+    async def delete_mcp_server(server_id: str) -> Response:
+        if not mcp_servers.delete(server_id):
+            raise HTTPException(status_code=404, detail="MCP server not found")
+        return Response(status_code=204)
+
+    @app.get("/v1/chat-history")
+    async def list_chat_history(prefix: str = "") -> dict[str, Any]:
+        try:
+            rows = await run_in_threadpool(chat_history.list_values, prefix)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"object": "list", "data": rows}
+
+    @app.delete("/v1/chat-history", status_code=204)
+    async def clear_chat_history(prefix: str = "") -> Response:
+        try:
+            await run_in_threadpool(chat_history.delete_prefix, prefix)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(status_code=204)
+
+    @app.get("/v1/chat-history/{key:path}")
+    async def get_chat_history(key: str) -> dict[str, Any]:
+        try:
+            value = await run_in_threadpool(chat_history.get_value, key)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if value is None:
+            raise HTTPException(status_code=404, detail="Chat history not found")
+        return {"object": "chat.history", "key": key, "value": value}
+
+    @app.put("/v1/chat-history/{key:path}")
+    async def put_chat_history(key: str, request: Request) -> dict[str, Any]:
+        try:
+            payload = await request.json()
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("value"), str):
+            raise HTTPException(
+                status_code=422, detail="value must be a string."
+            )
+        try:
+            result = await run_in_threadpool(
+                chat_history.set_value, key, payload["value"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"object": "chat.history", **result}
+
+    @app.delete("/v1/chat-history/{key:path}", status_code=204)
+    async def delete_chat_history(key: str) -> Response:
+        try:
+            await run_in_threadpool(chat_history.delete_value, key)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(status_code=204)
 
     @app.post("/v1/agents/{chief_id}/delegate")
     async def delegate_agent_task(chief_id: str, request: Request) -> dict[str, Any]:
@@ -722,6 +871,159 @@ def create_app(
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    def _voice_allowed_tools(agent: dict[str, Any]) -> set[str]:
+        configured = agent.get("allowedTools")
+        if isinstance(configured, list):
+            return {str(item) for item in configured}
+        return {"browser", "computer", "integrations"}
+
+    @app.post("/v1/voice/tools/call")
+    async def voice_tool_call(request: Request) -> dict[str, Any]:
+        """Run a Memo tool for Gemini Live voice mode."""
+        payload = await _read_payload(request)
+        agent = payload.get("agent")
+        tool = payload.get("tool")
+        arguments = payload.get("arguments", {})
+        if not isinstance(agent, dict):
+            raise HTTPException(status_code=422, detail="agent must be an object.")
+        if not isinstance(tool, str) or not tool.strip():
+            raise HTTPException(status_code=422, detail="tool must be a non-empty string.")
+        if not isinstance(arguments, dict):
+            raise HTTPException(status_code=422, detail="arguments must be an object.")
+        tool = tool.strip()
+        allowed = _voice_allowed_tools(agent)
+
+        if tool == "browse_web":
+            if "browser" not in allowed:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Browser tool is not allowed for this agent.",
+                )
+            try:
+                result = await web_tool.execute(arguments)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502, detail=f"Browser tool failed: {exc}"
+                ) from exc
+            return {"result": result}
+
+        if tool in {"composio_search_tools", "composio_execute"}:
+            if "integrations" not in allowed or not agent.get("composioEnabled"):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Connected app tools are not enabled for this agent.",
+                )
+            try:
+                user_id, toolkits = _composio_scope(
+                    {
+                        "user_id": agent.get("composioUserId"),
+                        "toolkits": agent.get("composioToolkits", []),
+                    }
+                )
+            except (ValueError, RuntimeError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            configured_tools = agent.get("allowedComposioTools", ["*"])
+            allowed_composio = (
+                {str(item) for item in configured_tools}
+                if isinstance(configured_tools, list) and configured_tools
+                else {"*"}
+            )
+            if tool == "composio_search_tools":
+                query = str(arguments.get("query") or "").strip()
+                if not query:
+                    raise HTTPException(
+                        status_code=422, detail="query is required."
+                    )
+                try:
+                    session = await asyncio.to_thread(
+                        composio.create_session, user_id, toolkits
+                    )
+                    tools = await asyncio.to_thread(session.tools)
+                except Exception as exc:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"Could not search connected apps: {exc}",
+                    ) from exc
+                if not isinstance(tools, list):
+                    raise HTTPException(
+                        status_code=502,
+                        detail="Composio returned an invalid tool collection.",
+                    )
+
+                def _composio_name(item: object) -> str:
+                    if not isinstance(item, dict):
+                        return ""
+                    function = item.get("function", item)
+                    if not isinstance(function, dict):
+                        return ""
+                    name = function.get("name")
+                    return name if isinstance(name, str) else ""
+
+                if "*" not in allowed_composio:
+                    tools = [
+                        item
+                        for item in tools
+                        if _composio_name(item) in allowed_composio
+                    ]
+                query_lower = query.lower()
+                matches = [
+                    item
+                    for item in tools
+                    if query_lower in json.dumps(item).lower()
+                ][:10]
+                return {"result": {"tools": matches, "count": len(matches)}}
+
+            slug = arguments.get("slug")
+            if isinstance(slug, str) and "." in slug:
+                slug = slug.rsplit(".", 1)[-1]
+            if not isinstance(slug, str) or not slug.strip():
+                raise HTTPException(
+                    status_code=422, detail="slug is required."
+                )
+            slug = slug.strip()
+            if "*" not in allowed_composio and slug not in allowed_composio:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Composio tool '{slug}' is not allowed for this agent.",
+                )
+            execute_arguments = arguments.get("arguments", {})
+            if not isinstance(execute_arguments, dict):
+                raise HTTPException(
+                    status_code=422, detail="arguments must be an object."
+                )
+            toolkits_override = arguments.get("toolkits")
+            if isinstance(toolkits_override, list) and toolkits_override:
+                try:
+                    user_id, toolkits = _composio_scope(
+                        {
+                            "user_id": agent.get("composioUserId"),
+                            "toolkits": toolkits_override,
+                        }
+                    )
+                except (ValueError, RuntimeError) as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+            try:
+                result = await asyncio.to_thread(
+                    composio.execute,
+                    user_id,
+                    toolkits,
+                    slug,
+                    execute_arguments,
+                )
+            except (ValueError, RuntimeError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502, detail=f"Connected app tool failed: {exc}"
+                ) from exc
+            return {"result": result}
+
+        raise HTTPException(
+            status_code=404, detail=f"Unknown voice tool: {tool}"
+        )
+
     @app.post("/v1/composio/execute")
     async def composio_execute(request: Request) -> Any:
         payload = await request.json()
@@ -758,6 +1060,53 @@ def create_app(
                 status_code=502,
                 detail="App authorization failed. Try again shortly.",
             ) from exc
+
+    @app.post("/v1/mcp/permission")
+    async def mcp_computer_permission(request: Request) -> dict[str, bool]:
+        """Ask the active chat stream to approve a tool or command call."""
+        from .cli_runner import (
+            grant_permission,
+            has_permission_channel,
+            has_permission_grant,
+            publish_permission_event,
+        )
+
+        payload = await _read_payload(request)
+        request_id = payload.get("request_id")
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise HTTPException(status_code=400, detail="request_id is required.")
+        request_id = request_id.strip()
+        if not has_permission_channel(request_id):
+            raise HTTPException(
+                status_code=409,
+                detail="No active approval stream for this request.",
+            )
+        if has_permission_grant(request_id):
+            return {"allowed": True}
+        command = payload.get("command")
+        if not isinstance(command, str) or not command.strip():
+            command = "View and control the desktop for this task"
+        pending = approvals.create(
+            {
+                "kind": "computer_control",
+                "tool_call_id": str(
+                    payload.get("tool_call_id") or f"mcp_{uuid.uuid4().hex}"
+                ),
+                "command": command.strip()[:500],
+                "cwd": str(payload.get("cwd") or ""),
+                "os_isolated": False,
+            }
+        )
+        event = {
+            "type": "memo.permission.requested",
+            "permission": {"id": pending.id, **pending.details},
+        }
+        if not publish_permission_event(request_id, event):
+            approvals.resolve(pending.id, False)
+        allowed = await approvals.wait(pending.id)
+        if allowed:
+            grant_permission(request_id)
+        return {"allowed": allowed}
 
     @app.post("/v1/permissions/{permission_id}")
     async def resolve_permission(
@@ -901,14 +1250,29 @@ def create_app(
             )
         voice = payload.get("voice", "alloy")
         model = payload.get("model", "tts-1")
+        if not isinstance(voice, str) or not voice.strip():
+            voice = "alloy"
+        if not isinstance(model, str) or not model.strip():
+            model = "tts-1"
+        voice = voice.strip()
+        model = model.strip()
 
         try:
             if text_to_speech is None:
+                use_openai = (
+                    bool(os.environ.get("VERCEL_GATEWAY_API_KEY"))
+                    and model != "pocket-tts"
+                    and voice in OpenAI_TTS.SUPPORTED_VOICES
+                )
+                text_to_speech = (
+                    OpenAI_TTS(voice=voice, model=model)
+                    if use_openai
+                    else LocalPocketTTS(voice="alba")
+                )
+            elif isinstance(text_to_speech, OpenAI_TTS) and (
+                text_to_speech.voice != voice or text_to_speech.model != model
+            ):
                 text_to_speech = OpenAI_TTS(voice=voice, model=model)
-            else:
-                # Update voice/model if different
-                if isinstance(text_to_speech, OpenAI_TTS):
-                    text_to_speech = OpenAI_TTS(voice=voice, model=model)
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
@@ -916,7 +1280,9 @@ def create_app(
             ) from exc
 
         try:
-            audio_data = await run_in_threadpool(text_to_speech.synthesize, text)
+            audio_data = await run_in_threadpool(
+                _synthesize_speech, text_to_speech, text
+            )
         except Exception as exc:
             raise HTTPException(
                 status_code=502,
@@ -925,9 +1291,12 @@ def create_app(
         finally:
             schedule_speech_release()
 
+        media_type = (
+            "audio/wav" if audio_data[:4] == b"RIFF" else "audio/mpeg"
+        )
         return Response(
             content=audio_data,
-            media_type="audio/mpeg",
+            media_type=media_type,
             headers={
                 "Cache-Control": "no-store",
                 "X-Accel-Buffering": "no",

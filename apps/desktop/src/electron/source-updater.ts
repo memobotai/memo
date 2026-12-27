@@ -10,9 +10,12 @@ let updateRunning = false;
 
 function sourceRoot() {
   const configured = process.env.MEMO_GATEWAY_ROOT;
-  const candidates = [configured, process.cwd(), app.getAppPath()].filter(
-    (candidate): candidate is string => Boolean(candidate),
-  );
+  const candidates = [
+    configured,
+    process.cwd(),
+    app.getAppPath(),
+    path.join(app.getPath("home"), ".memo", "app"),
+  ].filter((candidate): candidate is string => Boolean(candidate));
   for (const start of candidates) {
     let candidate = path.resolve(start);
     while (path.dirname(candidate) !== candidate) {
@@ -49,7 +52,12 @@ async function installPnpmDependencies(root: string) {
 function rebuildAndRelaunchDesktop(root: string) {
   const helper = spawn(
     process.platform === "win32" ? "node.exe" : "node",
-    [path.join(root, "scripts", "launch-desktop.mjs"), "--wait-for-pid", String(process.pid)],
+    [
+      path.join(root, "scripts", "launch-desktop.mjs"),
+      "--wait-for-pid",
+      String(process.pid),
+      "--update",
+    ],
     {
       cwd: root,
       detached: true,
@@ -108,7 +116,7 @@ export function registerSourceUpdater() {
         type: "info",
         title: "Memo update available",
         message: "A new Memo update is available.",
-        detail: "Memo will update its GitHub source checkout, dependencies, and desktop build, then restart.",
+        detail: "Memo will update its GitHub source checkout, refresh dependencies, download the latest compiled desktop app, then restart.",
         buttons: ["Update and restart", "Later"],
         defaultId: 0,
         cancelId: 1,

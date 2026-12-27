@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCwIcon } from "lucide-react";
 import { COMPOSIO_TOOLKITS } from "@/agents/composio-options";
 import { ComposioConnectionCard } from "@/components/composio-connection-card";
+import { McpServersPanel } from "@/components/mcp-servers-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isActiveComposioStatus } from "@/agents/composio-status";
@@ -278,6 +279,9 @@ export function ComposioPanel() {
           {error}
         </p>
       )}
+      <div className="border-t border-border/60 pt-4">
+        <McpServersPanel />
+      </div>
     </div>
   );
 }

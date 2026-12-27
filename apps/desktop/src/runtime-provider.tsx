@@ -9,6 +9,7 @@ import {
   type ThreadAssistantMessagePart,
   type ThreadUserMessagePart,
   type ToolCallMessagePart,
+  useAssistantRuntime,
   useLocalRuntime,
   useRemoteThreadListRuntime,
 } from "@assistant-ui/react";
@@ -19,6 +20,10 @@ import {
 } from "@assistant-ui/core/react";
 import { gatewaySpeechAdapter } from "@/lib/gateway-speech-adapter";
 import { nativeSpeechDictationAdapter } from "@/lib/native-speech-dictation";
+import {
+  chatMessagesSignature,
+  parseStoredChatMessages,
+} from "@/lib/chat-history-sync";
 import { agentSystemPrompt } from "@/agents/agent-personality";
 import { useAgents } from "@/agents/agent-provider";
 import type { AgentProfile } from "@/agents/agent-provider";
@@ -452,18 +457,130 @@ const createGroupModelAdapter = (
   },
 });
 
+function ThreadListSync({ active }: { active: boolean }): null {
+  const runtime = useAssistantRuntime();
+  useEffect(() => {
+    if (!active || !window.desktopApi?.chatHistory?.version) return;
+    let cancelled = false;
+    let lastVersion: number | null = null;
+    const check = async (force = false): Promise<void> => {
+      try {
+        const version = await window.desktopApi.chatHistory.version();
+        if (cancelled) return;
+        if (force || (lastVersion !== null && version !== lastVersion)) {
+          await runtime.threads.reload();
+        }
+        if (!cancelled) lastVersion = version;
+      } catch {
+        // Keep the current list if the shared history store cannot be read.
+      }
+    };
+    void check(true);
+    const timer = window.setInterval((): void => {
+      void check();
+    }, 2000);
+    const onFocus = (): void => {
+      void check();
+    };
+    window.addEventListener("focus", onFocus);
+    return (): void => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [active, runtime]);
+  return null;
+}
+
+function ThreadMessageSync({
+  active,
+  scope,
+}: {
+  active: boolean;
+  scope: string;
+}): null {
+  const runtime = useAssistantRuntime();
+  useEffect(() => {
+    if (!active || !window.desktopApi?.chatHistory?.getItem) return;
+    let cancelled = false;
+    let checking = false;
+    let currentKey: string | null = null;
+    let lastRaw: string | null = null;
+
+    const check = async (force = false): Promise<void> => {
+      if (cancelled || checking) return;
+      const threadState = runtime.thread.getState();
+      if (threadState.isLoading || threadState.isRunning) return;
+      const lastMessage = threadState.messages.at(-1);
+      if (
+        lastMessage?.role === "assistant" &&
+        lastMessage.status?.type === "running"
+      ) {
+        return;
+      }
+      const remoteId = threadState.metadata?.remoteId;
+      if (!remoteId) return;
+      const key = `memo.${scope}messages:${remoteId}`;
+      if (key !== currentKey) {
+        currentKey = key;
+        lastRaw = null;
+      }
+      checking = true;
+      try {
+        const raw = await window.desktopApi.chatHistory.getItem(key);
+        if (cancelled || key !== currentKey) return;
+        if (!force && raw === lastRaw) return;
+        lastRaw = raw;
+        const messages = parseStoredChatMessages(raw);
+        if (messages.length === 0) return;
+        const currentMessages = runtime.thread.getState().messages;
+        if (
+          chatMessagesSignature(currentMessages) ===
+          chatMessagesSignature(messages)
+        ) {
+          return;
+        }
+        const latest = runtime.thread.getState();
+        if (latest.isLoading || latest.isRunning) return;
+        runtime.thread.reset(messages);
+      } catch {
+        // Keep the current messages if the shared history store cannot be read.
+      } finally {
+        checking = false;
+      }
+    };
+
+    void check(true);
+    const timer = window.setInterval((): void => {
+      void check();
+    }, 1500);
+    const onFocus = (): void => {
+      void check();
+    };
+    window.addEventListener("focus", onFocus);
+    return (): void => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [active, runtime, scope]);
+  return null;
+}
+
 function RuntimeSessionContent({
   children,
   scope,
   members,
   primaryAgent,
   groupName,
+  active,
 }: Readonly<{
   children: ReactNode;
   scope: string;
   members: readonly AgentProfile[];
   primaryAgent: AgentProfile;
   groupName?: string;
+  active: boolean;
 }>) {
   const { activeThreadId, selections } = useThreadModels();
   const saved = selections[threadModelKey(primaryAgent.id, activeThreadId)];
@@ -508,7 +625,13 @@ function RuntimeSessionContent({
       }),
   });
 
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>;
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ThreadListSync active={active} />
+      <ThreadMessageSync active={active} scope={scope} />
+      {children}
+    </AssistantRuntimeProvider>
+  );
 }
 
 function RuntimeSession(props: Readonly<{
@@ -517,6 +640,7 @@ function RuntimeSession(props: Readonly<{
   members: readonly AgentProfile[];
   primaryAgent: AgentProfile;
   groupName?: string;
+  active: boolean;
 }>) {
   return (
     <ThreadModelProvider>
@@ -530,6 +654,7 @@ type RuntimeTarget = Readonly<{
   primaryAgent: AgentProfile;
   members: readonly AgentProfile[];
   groupName?: string;
+  active: boolean;
 }>;
 
 export function RuntimeProvider({
@@ -540,11 +665,15 @@ export function RuntimeProvider({
   const allAgents = [builtInAgent, ...agents].filter(
     (agent, index, values) => values.findIndex((item) => item.id === agent.id) === index,
   );
+  const activeScope = activeGroup
+    ? `group.${activeGroup.id}`
+    : `agent.${activeAgent.id}`;
   const targets: RuntimeTarget[] = [
     ...allAgents.map((agent) => ({
       scope: `agent.${agent.id}`,
       primaryAgent: agent,
       members: [agent] as readonly AgentProfile[],
+      active: `agent.${agent.id}` === activeScope,
     })),
     ...groups.flatMap((group) => {
       const members = group.memberIds.flatMap((id) =>
@@ -556,13 +685,11 @@ export function RuntimeProvider({
             primaryAgent: members[0],
             members,
             groupName: group.name,
+            active: `group.${group.id}` === activeScope,
           }]
         : [];
     }),
   ];
-  const activeScope = activeGroup
-    ? `group.${activeGroup.id}`
-    : `agent.${activeAgent.id}`;
   useEffect(() => {
     useWorkspaceStatus.getState().setActiveScope(activeScope);
   }, [activeScope]);

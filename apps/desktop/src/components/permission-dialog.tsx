@@ -1,42 +1,17 @@
 import { ShieldAlertIcon } from "lucide-react";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-
-const isPermissionRequest = (value: unknown): value is PermissionRequest =>
-  Boolean(
-    value &&
-      typeof value === "object" &&
-      "id" in value &&
-      typeof value.id === "string" &&
-      "kind" in value &&
-      value.kind === "computer_control" &&
-      "command" in value &&
-      typeof value.command === "string" &&
-      "cwd" in value &&
-      typeof value.cwd === "string",
-  );
+import {
+  respondToPermission,
+  usePermissionRequests,
+} from "@/lib/permission-requests";
 
 export function PermissionPrompt() {
-  const [requests, setRequests] = useState<PermissionRequest[]>([]);
+  const requests = usePermissionRequests();
   const request = requests[0];
-
-  useEffect(
-    () =>
-      window.desktopApi.onPermissionRequest((incoming) => {
-        if (!isPermissionRequest(incoming)) return;
-        setRequests((current) =>
-          current.some(({ id }) => id === incoming.id)
-            ? current
-            : [...current, incoming],
-        );
-      }),
-    [],
-  );
 
   const respond = (allowed: boolean) => {
     if (!request) return;
-    window.desktopApi.respondPermission({ id: request.id, allowed });
-    setRequests((current) => current.filter(({ id }) => id !== request.id));
+    respondToPermission(request.id, allowed);
   };
 
   if (!request) return null;
@@ -52,33 +27,38 @@ export function PermissionPrompt() {
           <ShieldAlertIcon className="size-5" />
         </div>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold">Allow computer control?</p>
+          <p className="text-sm font-semibold">Allow this action?</p>
           <p className="text-xs text-muted-foreground">
-            Memo wants to view and control your computer for this task.
+            Memo wants to run this on your computer for this task.
           </p>
         </div>
       </div>
 
       <div className="bg-muted/60 rounded-lg p-3 text-sm">
-        <p>
-          Memo may capture visible screens and send screenshots to the
-          configured AI model.
+        <p className="font-mono text-xs break-words">{request.command}</p>
+        {request.cwd ? (
+          <p className="text-muted-foreground mt-1 text-xs break-words">
+            in {request.cwd}
+          </p>
+        ) : null}
+        <p className="text-muted-foreground mt-2">
+          Memo may run commands, capture visible screens, and send
+          screenshots to the configured AI model until this response finishes.
         </p>
         <p className="text-muted-foreground mt-2">
-          It may click, type, press keys, and scroll until this response
-          finishes.
+          It may also click, type, press keys, and scroll.
         </p>
       </div>
 
       <p className="text-muted-foreground text-xs">
-        This permission applies once and is never remembered.
+        This permission lasts for this turn and is never remembered.
       </p>
 
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={() => respond(false)}>
           Deny
         </Button>
-        <Button onClick={() => respond(true)}>Allow once</Button>
+        <Button onClick={() => respond(true)}>Allow this turn</Button>
       </div>
     </section>
   );

@@ -1,416 +1,493 @@
+import { Stack, router } from "expo-router";
+import { Crown, Pin, Plus, Search, Settings, X } from "lucide-react-native";
+import { useMemo, useState } from "react";
 import {
-  AuiIf,
-  ComposerPrimitive,
-  ThreadPrimitive,
-  useAui,
-  type ThreadMessage,
-} from "@assistant-ui/react-native";
-import { ArrowUp, Square } from "lucide-react-native";
-import {
-  KeyboardAvoidingView,
+  Alert,
   Platform,
   Pressable,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
-  useColorScheme,
-  useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { PhoneRuntimeProvider } from "@/src/hooks/use-app-runtime";
-import { PhoneHeader } from "@/src/components/phone-header";
-import { usePhone } from "@/src/providers/phone-provider";
-import { AgentPickerScreen } from "@/src/components/agent-picker-screen";
-import { colors, displayFont } from "@/src/theme";
+import { AgentAvatar } from "@/src/components/agent-avatar";
+import { ActionSheet, type ActionSheetItem } from "@/src/components/action-sheet";
+import { hapticSelection } from "@/src/haptics";
+import { usePhonePreferences } from "@/src/providers/phone-preferences";
+import { usePhone, type PhoneAgent } from "@/src/providers/phone-provider";
+import { usePhoneTheme } from "@/src/theme-provider";
 
-const STARTERS = [
-  {
-    title: "Research a topic",
-    prompt:
-      "Research this topic and give me a concise, well-sourced briefing: ",
-  },
-  {
-    title: "Improve writing",
-    prompt: "Help me improve this writing while preserving my voice:\n\n",
-  },
-  {
-    title: "Plan a project",
-    prompt: "Create a practical step-by-step plan for: ",
-  },
-  {
-    title: "Brainstorm",
-    prompt: "Brainstorm strong ideas for: ",
-  },
-] as const;
+export default function AgentsScreen() {
+  const insets = useSafeAreaInsets();
+  const { palette } = usePhoneTheme();
+  const {
+    agents,
+    activeAgent,
+    selectAgent,
+    refresh,
+    updateAgent,
+    deleteAgent,
+    duplicateAgent,
+  } = usePhone();
+  const { pinnedAgentIds, togglePinnedAgent } = usePhonePreferences();
+  const [search, setSearch] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
+  const [agentMenu, setAgentMenu] = useState<PhoneAgent | null>(null);
+  const query = search.trim().toLowerCase();
+  const visibleAgents = useMemo(
+    () =>
+      query
+        ? agents.filter((agent) =>
+            `${agent.name} ${agent.role} ${agent.description} ${agent.command ?? ""}`
+              .toLowerCase()
+              .includes(query),
+          )
+        : agents,
+    [agents, query],
+  );
+  const orderedAgents = useMemo(() => {
+    const pinned = new Set(pinnedAgentIds);
+    return [...visibleAgents].sort(
+      (a, b) => Number(pinned.has(b.id)) - Number(pinned.has(a.id)),
+    );
+  }, [visibleAgents, pinnedAgentIds]);
 
-function messageText(message: ThreadMessage) {
-  return message.content
-    .filter((part) => part.type === "text")
-    .map((part) => part.text)
-    .join("\n");
-}
+  const openSettings = () => {
+    router.push("/settings");
+  };
 
-type Palette = (typeof colors)["light"] | (typeof colors)["dark"];
+  const openNewAgent = () => {
+    router.push("/agent");
+  };
 
-function ThreadWelcome({ palette }: Readonly<{ palette: Palette }>) {
-  const aui = useAui();
+  const openEditAgent = (agent: PhoneAgent) => {
+    router.push(`/agent?id=${encodeURIComponent(agent.id)}`);
+  };
+
+  const runAgentAction = (action: () => Promise<unknown>) => {
+    void action().catch((reason: unknown) => {
+      Alert.alert(
+        "Agent action failed",
+        reason instanceof Error ? reason.message : "Try again.",
+      );
+    });
+  };
+
+  const openAgentMenu = (agent: PhoneAgent) => {
+    hapticSelection();
+    setAgentMenu(agent);
+  };
+
+  const chooseAgent = (agent: PhoneAgent) => {
+    if (agent.id !== activeAgent.id) hapticSelection();
+    selectAgent(agent.id);
+    router.push("/chat");
+  };
+
+  const togglePin = (agent: PhoneAgent) => {
+    hapticSelection();
+    togglePinnedAgent(agent.id);
+  };
+
+  const confirmDeleteAgent = (agent: PhoneAgent) => {
+    Alert.alert(
+      `Delete ${agent.name}?`,
+      "This removes the agent profile from the gateway. It cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: () => runAgentAction(() => deleteAgent(agent.id)),
+        },
+      ],
+    );
+  };
+
+  const agentMenuActions: readonly ActionSheetItem[] = agentMenu
+    ? [
+        {
+          label: "Edit Agent",
+          onPress: () => openEditAgent(agentMenu),
+        },
+        {
+          label: "Duplicate",
+          onPress: () => {
+            hapticSelection();
+            runAgentAction(() => duplicateAgent(agentMenu.id));
+          },
+        },
+        {
+          label: pinnedAgentIds.includes(agentMenu.id)
+            ? "Unpin"
+            : "Pin",
+          onPress: () => togglePin(agentMenu),
+        },
+        ...(agentMenu.id !== "memo"
+          ? [
+              {
+                label: agentMenu.isChiefOfStaff
+                  ? "Remove Chief of Staff"
+                  : "Make Chief of Staff",
+                onPress: () => {
+                  hapticSelection();
+                  runAgentAction(() =>
+                    updateAgent(agentMenu.id, {
+                      isChiefOfStaff: !agentMenu.isChiefOfStaff,
+                    }),
+                  );
+                },
+              },
+              {
+                label: "Delete Agent",
+                destructive: true,
+                onPress: () => confirmDeleteAgent(agentMenu),
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  const onRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
-    <View style={styles.welcome}>
-      <View style={styles.welcomeBadgeRow}>
-        <View style={[styles.welcomeBadge, { backgroundColor: palette.brand }]}>
-          <Text style={styles.welcomeBadgeText}>:P</Text>
-        </View>
-        <Text
+    <>
+      <Stack.Screen
+        options={{
+          title: "",
+          headerRight: () => (
+            <View style={styles.headerActions}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="New Agent"
+                hitSlop={10}
+                onPress={openNewAgent}
+              >
+                <Plus size={23} color={palette.brand} strokeWidth={2.2} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Settings"
+                hitSlop={10}
+                onPress={openSettings}
+              >
+                <Settings size={22} color={palette.brand} strokeWidth={2.2} />
+              </Pressable>
+            </View>
+          ),
+          unstable_headerRightItems: () => [
+            {
+              type: "button",
+              label: "New Agent",
+              accessibilityLabel: "New Agent",
+              icon: { type: "sfSymbol", name: "plus" },
+              tintColor: palette.brand,
+              onPress: openNewAgent,
+            },
+            {
+              type: "button",
+              label: "Settings",
+              accessibilityLabel: "Settings",
+              icon: { type: "sfSymbol", name: "gearshape" },
+              tintColor: palette.brand,
+              onPress: openSettings,
+            },
+          ],
+        }}
+      />
+      <ScrollView
+        contentInsetAdjustmentBehavior="automatic"
+        style={[styles.list, { backgroundColor: palette.background }]}
+        contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void onRefresh()}
+            tintColor={palette.mutedForeground}
+            colors={[palette.brand]}
+          />
+        }
+      >
+        <Text style={[styles.largeTitle, { color: palette.foreground }]}>
+          Agents
+        </Text>
+        <View
           style={[
-            styles.welcomeEyebrow,
-            { color: palette.mutedForeground },
+            styles.searchBar,
+            { backgroundColor: palette.groupedBackground },
           ]}
         >
-          MEMO
-        </Text>
-      </View>
-      <Text
-        style={[
-          styles.welcomeTitle,
-          { color: palette.foreground, fontFamily: displayFont },
-        ]}
-      >
-        What are we working on?
-      </Text>
-      <Text
-        style={[styles.welcomeSubtitle, { color: palette.mutedForeground }]}
-      >
-        Ask a question, bring a file, or start with a prompt.
-      </Text>
-      <View style={styles.starters}>
-        {STARTERS.map((starter) => (
-          <Pressable
-            key={starter.title}
-            accessibilityRole="button"
-            onPress={() => aui.composer().setText(starter.prompt)}
-            style={({ pressed }) => [
-              styles.starter,
-              {
-                backgroundColor: pressed ? palette.accent : palette.card,
-                borderColor: palette.border,
-              },
-            ]}
-          >
-            <Text
-              style={[styles.starterText, { color: palette.mutedForeground }]}
+          <Search size={16} color={palette.mutedForeground} strokeWidth={2.4} />
+          <TextInput
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search agents"
+            placeholderTextColor={palette.mutedForeground}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            clearButtonMode="never"
+            accessibilityLabel="Search agents"
+            style={[styles.searchInput, { color: palette.foreground }]}
+          />
+          {search ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              hitSlop={8}
+              onPress={() => setSearch("")}
             >
-              {starter.title}
+              <X size={16} color={palette.mutedForeground} strokeWidth={2.2} />
+            </Pressable>
+          ) : null}
+        </View>
+        {agents.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyText, { color: palette.mutedForeground }]}>
+              No agents are available.
             </Text>
-          </Pressable>
-        ))}
-      </View>
-    </View>
-  );
-}
-
-export function ChatThread({ onBack }: Readonly<{ onBack?: () => void }> = {}) {
-  const insets = useSafeAreaInsets();
-  const scheme = useColorScheme();
-  const palette = colors[scheme === "dark" ? "dark" : "light"];
-  const { activeAgent } = usePhone();
-
-  return (
-    <ThreadPrimitive.Root
-      style={[styles.thread, { backgroundColor: palette.background }]}
-    >
-      <PhoneHeader onBack={onBack} />
-
-      <KeyboardAvoidingView
-        style={styles.keyboard}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={insets.top}
-      >
-        <ThreadPrimitive.MessagesFlatList
-          style={styles.messages}
-          contentContainerStyle={styles.messageList}
-          autoScroll
-          ListEmptyComponent={<ThreadWelcome palette={palette} />}
-        >
-          {({ message }) =>
-            message.role === "user" ? (
-              <View style={styles.userMessageRow}>
+          </View>
+        ) : visibleAgents.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={[styles.emptyText, { color: palette.mutedForeground }]}>
+              No matching agents.
+            </Text>
+          </View>
+        ) : (
+          orderedAgents.map((agent, index) => {
+            const selected = agent.id === activeAgent.id;
+            const pinned = pinnedAgentIds.includes(agent.id);
+            const role = agent.role || agent.description;
+            return (
+              <View key={agent.id}>
                 <View
                   style={[
-                    styles.bubble,
-                    styles.userBubble,
-                    { backgroundColor: palette.bubbleUser },
-                  ]}
-                >
-                  <Text style={[styles.messageText, { color: palette.bubbleUserText }]}>
-                    {messageText(message)}
-                  </Text>
-                </View>
-              </View>
-            ) : (
-              <View style={styles.assistantMessageRow}>
-                <View
-                  style={[
-                    styles.messageAvatar,
+                    styles.row,
                     {
-                      backgroundColor:
-                        activeAgent.color ?? palette.bubbleUser,
+                      backgroundColor: selected
+                        ? palette.groupedBackground
+                        : palette.background,
                     },
                   ]}
                 >
-                  <Text style={styles.messageAvatarText}>
-                    {activeAgent.name.slice(0, 1)}
-                  </Text>
-                </View>
-                <View style={styles.assistantColumn}>
-                  <Text
-                    style={[
-                      styles.senderName,
-                      { color: palette.bubbleUser },
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${agent.name}, ${role}`}
+                    accessibilityHint="Long press for agent actions"
+                    delayLongPress={350}
+                    onPress={() => chooseAgent(agent)}
+                    onLongPress={() => openAgentMenu(agent)}
+                    style={({ pressed }) => [
+                      styles.rowMain,
+                      { opacity: pressed ? 0.55 : 1 },
                     ]}
                   >
-                    {activeAgent.name}
-                  </Text>
+                    <AgentAvatar agent={agent} size={52} palette={palette} />
+                    <View style={styles.rowText}>
+                      <View style={styles.nameRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.name, { color: palette.foreground }]}
+                        >
+                          {agent.name}
+                        </Text>
+                        {agent.isChiefOfStaff ? (
+                          <Crown
+                            size={14}
+                            color={palette.brand}
+                            strokeWidth={2.2}
+                          />
+                        ) : null}
+                      </View>
+                      <View style={styles.subtitleRow}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.subtitle,
+                            { color: palette.mutedForeground },
+                          ]}
+                        >
+                          {role}
+                        </Text>
+                        {agent.command ? (
+                          <View
+                            style={[
+                              styles.commandPill,
+                              { backgroundColor: palette.secondary },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.commandText,
+                                { color: palette.mutedForeground },
+                              ]}
+                            >
+                              /{agent.command}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`
+                    }
+                    hitSlop={8}
+                    onPress={() => togglePin(agent)}
+                    style={({ pressed }) => [
+                      styles.pinButton,
+                      { opacity: pressed ? 0.5 : 1 },
+                    ]}
+                  >
+                    <Pin
+                      size={18}
+                      color={
+                        pinned ? palette.brand : palette.mutedForeground
+                      }
+                      fill={pinned ? palette.brand : "transparent"}
+                      strokeWidth={2.1}
+                    />
+                  </Pressable>
+                </View>
+                {index < orderedAgents.length - 1 ? (
                   <View
                     style={[
-                      styles.bubble,
-                      styles.assistantBubble,
-                      { backgroundColor: palette.bubbleAssistant },
+                      styles.separator,
+                      { backgroundColor: palette.separator },
                     ]}
-                  >
-                    <Text
-                      style={[
-                        styles.messageText,
-                        { color: palette.bubbleAssistantText },
-                      ]}
-                    >
-                      {messageText(message)}
-                    </Text>
-                  </View>
-                </View>
+                  />
+                ) : null}
               </View>
-            )
-          }
-        </ThreadPrimitive.MessagesFlatList>
-
-        <ComposerPrimitive.Root
-          style={[
-            styles.composerWrap,
-            {
-              paddingBottom: insets.bottom || 12,
-              backgroundColor: palette.background,
-            },
-          ]}
-        >
-          <View
-            style={[
-              styles.composer,
-              {
-                borderColor: palette.border,
-                backgroundColor: palette.card,
-              },
-            ]}
-          >
-            <ComposerPrimitive.Input
-              placeholder="Ask Memo anything…"
-              placeholderTextColor={palette.mutedForeground}
-              multiline
-              style={[styles.input, { color: palette.foreground }]}
-            />
-            <AuiIf condition={(s) => !s.thread.isRunning}>
-              <ComposerPrimitive.Send
-                accessibilityLabel="Send message"
-                style={[styles.sendButton, { backgroundColor: palette.bubbleUser }]}
-              >
-                <ArrowUp size={17} color={palette.bubbleUserText} />
-              </ComposerPrimitive.Send>
-            </AuiIf>
-            <AuiIf condition={(s) => s.thread.isRunning}>
-              <ComposerPrimitive.Cancel
-                accessibilityLabel="Stop generating"
-                style={[
-                  styles.sendButton,
-                  { backgroundColor: palette.bubbleAssistant },
-                ]}
-              >
-                <Square
-                  size={13}
-                  color={palette.bubbleAssistantText}
-                  fill={palette.bubbleAssistantText}
-                />
-              </ComposerPrimitive.Cancel>
-            </AuiIf>
-          </View>
-        </ComposerPrimitive.Root>
-      </KeyboardAvoidingView>
-    </ThreadPrimitive.Root>
-  );
-}
-
-export default function PhoneApp() {
-  const { width } = useWindowDimensions();
-  if (width < 600) return <AgentPickerScreen />;
-
-  return (
-    <PhoneRuntimeProvider>
-      <ChatThread />
-    </PhoneRuntimeProvider>
+            );
+          })
+        )}
+      </ScrollView>
+      <ActionSheet
+        visible={agentMenu !== null}
+        title={agentMenu?.name}
+        message={agentMenu?.role}
+        actions={agentMenuActions}
+        onClose={() => setAgentMenu(null)}
+      />
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  thread: {
+  list: {
     flex: 1,
   },
-  keyboard: {
-    flex: 1,
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 18,
   },
-  messages: {
-    flex: 1,
-  },
-  messageList: {
+  largeTitle: {
+    fontSize: 34,
+    fontWeight: "700",
+    letterSpacing: 0.2,
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
-    gap: 14,
-    flexGrow: 1,
+    paddingTop: 2,
+    paddingBottom: 12,
   },
-  welcome: {
+  searchBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 36,
+    borderRadius: 10,
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 9,
+  },
+  searchInput: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 24,
-    paddingBottom: 48,
+    fontSize: 17,
+    paddingVertical: 0,
   },
-  welcomeBadgeRow: {
+  row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
+    gap: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
-  welcomeBadge: {
-    width: 24,
-    height: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 6,
-  },
-  welcomeBadgeText: {
-    color: "#f8fafc",
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: -0.5,
-  },
-  welcomeEyebrow: {
-    fontSize: 11,
-    fontWeight: "600",
-    letterSpacing: 3.5,
-    textTransform: "uppercase",
-  },
-  welcomeTitle: {
-    marginTop: 12,
-    fontSize: 30,
-    fontWeight: "500",
-    letterSpacing: -0.5,
-    textAlign: "center",
-  },
-  welcomeSubtitle: {
-    marginTop: 8,
-    fontSize: 14,
-    textAlign: "center",
-  },
-  starters: {
-    marginTop: 20,
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 8,
-  },
-  starter: {
-    borderWidth: 1,
-    borderRadius: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  starterText: {
-    fontSize: 12,
-  },
-  userMessageRow: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-  },
-  assistantMessageRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-  },
-  messageAvatar: {
-    width: 30,
-    height: 30,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 15,
-  },
-  messageAvatarText: {
-    color: "#ffffff",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  assistantColumn: {
-    flexShrink: 1,
-    maxWidth: "82%",
-  },
-  senderName: {
-    marginBottom: 3,
-    marginLeft: 4,
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  bubble: {
-    maxWidth: "100%",
-    borderRadius: 18,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-  },
-  userBubble: {
-    maxWidth: "78%",
-    borderBottomRightRadius: 5,
-  },
-  assistantBubble: {
-    borderBottomLeftRadius: 5,
-    alignSelf: "flex-start",
-  },
-  messageText: {
-    fontSize: 16,
-    lineHeight: 21,
-  },
-  composerWrap: {
-    paddingHorizontal: 12,
-    paddingTop: 8,
-  },
-  composer: {
-    minHeight: 46,
-    flexDirection: "row",
-    alignItems: "flex-end",
-    gap: 8,
-    borderRadius: 23,
-    borderWidth: 1,
-    paddingLeft: 14,
-    paddingRight: 5,
-    paddingVertical: 5,
-  },
-  input: {
+  rowMain: {
     flex: 1,
-    minHeight: 34,
-    maxHeight: 120,
-    paddingHorizontal: 4,
-    paddingTop: 7,
-    fontSize: 16,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
   },
-  sendButton: {
+  pinButton: {
     width: 34,
-    height: 34,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 17,
+  },
+  rowText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  nameRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+  },
+  name: {
+    fontSize: 17,
+    fontWeight: "600",
+    letterSpacing: -0.2,
+    flexShrink: 1,
+  },
+  subtitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 2,
+  },
+  subtitle: {
+    fontSize: 15,
+    lineHeight: 20,
+    letterSpacing: -0.1,
+    flexShrink: 1,
+  },
+  commandPill: {
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  commandText: {
+    fontSize: 10,
+    fontWeight: "600",
+    letterSpacing: 0.1,
+  },
+  separator: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: Platform.OS === "ios" ? 80 : 16,
+  },
+  empty: {
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingTop: 48,
+  },
+  emptyText: {
+    fontSize: 15,
+    textAlign: "center",
   },
 });

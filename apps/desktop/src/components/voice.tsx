@@ -4,7 +4,26 @@ import { TooltipIconButton } from "@/components/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { speechMeter } from "@/lib/native-speech-dictation";
-import { GeminiLiveConnection } from "@/lib/gemini-live";
+import {
+  GeminiLiveConnection,
+  type GeminiLiveTranscriptUpdate,
+} from "@/lib/gemini-live";
+import {
+  describeMicrophoneError,
+  getSavedMicrophoneId,
+  listAudioInputDevices,
+  saveMicrophoneId,
+  type AudioInputDevice,
+} from "@/lib/audio-input";
+import { useAgents } from "@/agents/agent-provider";
+import {
+  buildVoiceAgentConfig,
+  buildVoiceToolDeclarations,
+  describeVoiceTool,
+  extractMessageText,
+  formatChatHistory,
+  messageRole,
+} from "@/lib/voice-tools";
 import {
   AuiIf,
   useAssistantRuntime,
@@ -15,7 +34,24 @@ import {
   useVoiceState,
   useVoiceVolume,
 } from "@assistant-ui/react";
-import { MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react";
+import {
+  MicIcon,
+  MicOffIcon,
+  PhoneIcon,
+  PhoneOffIcon,
+  ShieldAlertIcon,
+  SquareIcon,
+} from "lucide-react";
+import {
+  agentResultNotice,
+  approvalPromptNotice,
+  isInjectedVoiceNotice,
+  parseApprovalPhrase,
+} from "@/lib/voice-approval";
+import {
+  respondToPermission,
+  usePermissionRequests,
+} from "@/lib/permission-requests";
 import {
   type FC,
   memo,
@@ -453,7 +489,6 @@ VoiceOrb.displayName = "VoiceOrb";
 const VOICE_BAR_WEIGHTS = [0.5, 0.8, 1, 0.72, 0.45] as const;
 
 export const ComposerVoiceButton: FC = () => {
-  const composer = useComposerRuntime();
   const dictation = useComposer((state) => state.dictation);
   const meter = useSyncExternalStore(
     speechMeter.subscribe,
@@ -466,7 +501,6 @@ export const ComposerVoiceButton: FC = () => {
 
   const openVoiceMode = () => {
     setIsVoiceModeOpen(true);
-    if (!composer.getState().dictation) composer.startDictation();
   };
 
   return (
@@ -514,14 +548,37 @@ type VoiceModeOverlayProps = {
   onClose: () => void;
 };
 
+type PendingAgentReply = {
+  baseline: number;
+  sawRunning: boolean;
+  previousText: string;
+  task: string;
+  timeout: number;
+};
+
 const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
-  const [useGeminiLive, setUseGeminiLive] = useState(false);
-  const [geminiState, setGeminiState] = useState<VoiceOrbState>("idle");
+  const [useGeminiLive, setUseGeminiLive] = useState(true);
+  const [geminiState, setGeminiState] = useState<VoiceOrbState>("connecting");
   const [geminiError, setGeminiError] = useState<string | null>(null);
+  const [geminiMuted, setGeminiMuted] = useState(false);
+  const [geminiAttempt, setGeminiAttempt] = useState(0);
+  const [geminiTool, setGeminiTool] = useState<string | null>(null);
+  const [geminiLines, setGeminiLines] = useState<
+    Array<{ role: "user" | "assistant"; text: string }>
+  >([]);
   const geminiConnectionRef = useRef<GeminiLiveConnection | null>(null);
+  const [microphones, setMicrophones] = useState<AudioInputDevice[]>([]);
+  const [microphoneId, setMicrophoneId] = useState(() =>
+    getSavedMicrophoneId(),
+  );
+  const microphoneIdRef = useRef(microphoneId);
+  const permissionRequests = usePermissionRequests();
+  const pendingPermission = permissionRequests[0] ?? null;
+  const [agentTaskActive, setAgentTaskActive] = useState(false);
 
   const composer = useComposerRuntime();
   const assistant = useAssistantRuntime();
+  const { activeAgent } = useAgents();
   const dictation = useComposer((state) => state.dictation);
   const composerText = useComposer((state) => state.text);
   const threadRunning = useAuiState((state) => state.thread.isRunning);
@@ -534,17 +591,86 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
   );
   const [muted, setMuted] = useState(false);
   const awaitingSendRef = useRef(false);
+  const hadDictationRef = useRef(false);
+  const sendTimerRef = useRef<number | undefined>(undefined);
   const heardSpeechRef = useRef(false);
   const silenceTimerRef = useRef<number | undefined>(undefined);
   const wasRunningRef = useRef(threadRunning);
   const previousSpeechRef = useRef(threadSpeech);
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const activeAgentRef = useRef(activeAgent);
+  activeAgentRef.current = activeAgent;
+  const pendingAgentRef = useRef<PendingAgentReply | null>(null);
+  const pendingPermissionRef = useRef<PermissionRequest | null>(
+    pendingPermission,
+  );
+  pendingPermissionRef.current = pendingPermission;
+  const approvalSpeechRef = useRef("");
+  const notifiedPermissionRef = useRef<string | null>(null);
+  const lastResolvedPermissionRef = useRef<{
+    id: string;
+    approved: boolean;
+  } | null>(null);
+  const useGeminiLiveRef = useRef(useGeminiLive);
+  useGeminiLiveRef.current = useGeminiLive;
+  const handleGeminiToolRef = useRef<
+    (name: string, args: Record<string, unknown>) => Promise<string>
+  >(async () => {
+    throw new Error("Voice tools are not ready yet.");
+  });
+
+  const refreshMicrophones = useCallback(async () => {
+    try {
+      setMicrophones(await listAudioInputDevices());
+    } catch {
+      // Keep the previous device list if enumeration fails.
+    }
+  }, []);
+
+  const selectMicrophone = (deviceId: string) => {
+    setMicrophoneId(deviceId);
+    microphoneIdRef.current = deviceId;
+    saveMicrophoneId(deviceId);
+    if (!useGeminiLive) return;
+    const connection = geminiConnectionRef.current;
+    if (!connection) return;
+    if (connection.getState() === "error") {
+      setGeminiError(null);
+      setGeminiState("connecting");
+      setGeminiAttempt((value) => value + 1);
+      return;
+    }
+    setGeminiError(null);
+    void connection.setAudioDevice(deviceId).catch((error: unknown) => {
+      setGeminiError(describeMicrophoneError(error));
+      setGeminiState("error");
+    });
+  };
+
+  useEffect(() => {
+    void refreshMicrophones();
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.addEventListener) return;
+    const onChange = () => {
+      void refreshMicrophones();
+    };
+    mediaDevices.addEventListener("devicechange", onChange);
+    return () => mediaDevices.removeEventListener("devicechange", onChange);
+  }, [refreshMicrophones]);
+
+  useEffect(() => {
+    if (geminiState === "listening" || meter.phase === "listening") {
+      void refreshMicrophones();
+    }
+  }, [geminiState, meter.phase, refreshMicrophones]);
 
   const startListening = useCallback(() => {
-    if (muted || composer.getState().dictation) return;
+    if (useGeminiLive || muted || composer.getState().dictation) return;
     heardSpeechRef.current = false;
     silenceTimerRef.current = undefined;
     composer.startDictation();
-  }, [composer, muted]);
+  }, [composer, muted, useGeminiLive]);
 
   const finishTurn = useCallback(() => {
     if (!composer.getState().dictation || awaitingSendRef.current) return;
@@ -555,64 +681,325 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
     composer.stopDictation();
   }, [composer]);
 
+  const cancelPendingAgent = useCallback(() => {
+    const pending = pendingAgentRef.current;
+    if (!pending) return;
+    pendingAgentRef.current = null;
+    window.clearTimeout(pending.timeout);
+    setAgentTaskActive(false);
+  }, []);
+
+  const respondToVoicePermission = useCallback(
+    (allowed: boolean) => {
+      const pending = pendingPermissionRef.current;
+      if (!pending) return;
+      approvalSpeechRef.current = "";
+      lastResolvedPermissionRef.current = { id: pending.id, approved: allowed };
+      pendingPermissionRef.current = null;
+      respondToPermission(pending.id, allowed);
+      if (composer.getState().text.trim()) composer.setText("");
+    },
+    [composer],
+  );
+
+  const routeToAgent = useCallback(
+    (task: string): string => {
+      if (pendingAgentRef.current) {
+        throw new Error("The Memo agent is already handling a task.");
+      }
+      if (assistant.thread.getState().isRunning) {
+        throw new Error(
+          "The Memo agent is busy with a task in this chat. Wait for it to finish.",
+        );
+      }
+      const previousText = composer.getState().text ?? "";
+      const notifyFailure = (message: string) => {
+        if (previousText && !composer.getState().text.trim()) {
+          composer.setText(previousText);
+        }
+        if (useGeminiLiveRef.current) {
+          geminiConnectionRef.current?.sendText(
+            `System notice: ${message} Tell the user briefly.`,
+          );
+        }
+      };
+      const timeout = window.setTimeout(() => {
+        const pending = pendingAgentRef.current;
+        if (!pending) return;
+        pendingAgentRef.current = null;
+        setAgentTaskActive(false);
+        if (pending.previousText && !composer.getState().text.trim()) {
+          composer.setText(pending.previousText);
+        }
+        if (useGeminiLiveRef.current) {
+          geminiConnectionRef.current?.sendText(
+            "System notice: The Memo agent did not finish in time. Tell the user briefly.",
+          );
+        }
+      }, 300_000);
+      const pending: PendingAgentReply = {
+        baseline: messagesRef.current.length,
+        sawRunning: false,
+        previousText,
+        task,
+        timeout,
+      };
+      pendingAgentRef.current = pending;
+      setAgentTaskActive(true);
+      composer.setText(task);
+      window.setTimeout(() => {
+        const current = pendingAgentRef.current;
+        if (!current) return;
+        if (
+          assistant.thread.getState().isRunning ||
+          !composer.getState().canSend
+        ) {
+          pendingAgentRef.current = null;
+          window.clearTimeout(current.timeout);
+          setAgentTaskActive(false);
+          notifyFailure("The Memo agent could not start the task.");
+          return;
+        }
+        composer.send();
+      }, 30);
+      return "The Memo agent started the task in the chat thread. Tell the user it is working on it. The final result will be sent to you in a new notice when it finishes.";
+    },
+    [assistant.thread, composer],
+  );
+
+  const handleGeminiTool = useCallback(
+    async (name: string, args: Record<string, unknown>): Promise<string> => {
+      if (name === "get_chat_history") {
+        const limit =
+          typeof args.limit === "number" && Number.isFinite(args.limit)
+            ? Math.max(1, Math.min(100, Math.floor(args.limit)))
+            : 40;
+        const history = formatChatHistory(messagesRef.current, {
+          limit,
+          maxChars: 12_000,
+        });
+        return history || "No earlier messages in this chat.";
+      }
+      if (name === "route_to_agent") {
+        const task = typeof args.task === "string" ? args.task.trim() : "";
+        if (!task) throw new Error("route_to_agent needs a task.");
+        return routeToAgent(task);
+      }
+      if (name === "resolve_approval") {
+        if (typeof args.approved !== "boolean") {
+          throw new Error("resolve_approval needs approved true or false.");
+        }
+        const pending = pendingPermissionRef.current;
+        if (!pending) {
+          const last = lastResolvedPermissionRef.current;
+          if (last) {
+            return last.approved
+              ? "The user already approved the request."
+              : "The user already denied the request.";
+          }
+          return "There is no approval request waiting.";
+        }
+        respondToVoicePermission(args.approved);
+        return args.approved
+          ? "The user approved computer control. The Memo agent is continuing."
+          : "The user denied computer control. The Memo agent will not control the computer.";
+      }
+      if (
+        name === "browse_web" ||
+        name === "composio_search_tools" ||
+        name === "composio_execute"
+      ) {
+        const response = await window.desktopApi.callMemoTool({
+          tool: name,
+          arguments: args,
+          agent: buildVoiceAgentConfig(activeAgentRef.current),
+        });
+        return typeof response.result === "string"
+          ? response.result
+          : JSON.stringify(response.result ?? null);
+      }
+      throw new Error(`Unknown Memo tool: ${name}`);
+    },
+    [respondToVoicePermission, routeToAgent],
+  );
+  handleGeminiToolRef.current = handleGeminiTool;
+
   const endVoiceMode = useCallback(() => {
     window.clearTimeout(silenceTimerRef.current);
+    window.clearTimeout(sendTimerRef.current);
     awaitingSendRef.current = false;
+    hadDictationRef.current = false;
+    cancelPendingAgent();
     if (composer.getState().dictation) composer.stopDictation();
     if (assistant.thread.getState().speech) {
       assistant.thread.stopSpeaking();
     }
-    if (useGeminiLive) {
-      geminiConnectionRef.current?.disconnect();
-      setUseGeminiLive(false);
-    }
+    geminiConnectionRef.current?.disconnect();
     onClose();
-  }, [assistant.thread, composer, onClose, useGeminiLive]);
+  }, [assistant.thread, cancelPendingAgent, composer, onClose]);
 
-  // Gemini Live connection logic
   useEffect(() => {
     if (!useGeminiLive) return;
+    if (composer.getState().dictation) composer.stopDictation();
+    if (assistant.thread.getState().speech) {
+      assistant.thread.stopSpeaking();
+    }
+  }, [assistant.thread, composer, useGeminiLive]);
 
-    window.desktopApi?.getEnvVar("GOOGLE_API_KEY").then((apiKey: string | null) => {
-      if (!apiKey) {
-        setGeminiError("GOOGLE_API_KEY not set");
+  // Gemini Live connection logic. Voice mode uses Gemini Live by default and
+  // keeps the local STT/TTS path as a fallback.
+  useEffect(() => {
+    if (!useGeminiLive) return;
+    let cancelled = false;
+    let connection: GeminiLiveConnection | null = null;
+    setGeminiError(null);
+    setGeminiLines([]);
+    setGeminiMuted(false);
+    setGeminiTool(null);
+    setAgentTaskActive(false);
+    setGeminiState("connecting");
+
+    const start = async () => {
+      const status = await window.desktopApi.getGeminiKeyStatus();
+      if (cancelled) return;
+      if (!status.hasKey) {
+        setGeminiError(
+          "Add a Gemini API key in Settings → API keys, then try again.",
+        );
         setGeminiState("error");
         return;
       }
 
-      const connection = new GeminiLiveConnection({ apiKey });
+      const agentConfig = buildVoiceAgentConfig(activeAgentRef.current);
+      const chatHistory = formatChatHistory(messagesRef.current, {
+        limit: 24,
+        maxChars: 6_000,
+      });
+      connection = new GeminiLiveConnection({
+        deviceId: microphoneIdRef.current,
+        instructions: `The user's current Memo agent is ${activeAgentRef.current.name}. Always use route_to_agent for any computer-control or screen request, even a simple one, and for hard, complex, or tool-heavy tasks.`,
+        chatHistory,
+        tools: buildVoiceToolDeclarations(agentConfig),
+        onToolCall: (name, args) =>
+          handleGeminiToolRef.current(name, args),
+      });
+      geminiConnectionRef.current = connection;
+      const active = connection;
 
-      connection.on("stateChange", () => {
-        const connectionState = connection.getState();
-        const mappedState: VoiceOrbState = 
-          connectionState === "idle" ? "idle" :
-          connectionState === "connecting" ? "connecting" :
-          connectionState === "listening" ? "listening" :
-          connectionState === "speaking" ? "speaking" :
-          connectionState === "error" ? "error" : "idle";
+      active.on("stateChange", () => {
+        if (cancelled) return;
+        const connectionState = active.getState();
+        const mappedState: VoiceOrbState =
+          connectionState === "idle"
+            ? "idle"
+            : connectionState === "connecting"
+              ? "connecting"
+              : connectionState === "connected"
+                ? "connecting"
+                : connectionState === "listening"
+                  ? "listening"
+                  : connectionState === "speaking"
+                    ? "speaking"
+                    : "error";
         setGeminiState(mappedState);
-        
-        if (connectionState === "error") {
-          setGeminiError("Connection failed");
-        } else {
-          setGeminiError(null);
+      });
+
+      active.on("error", (payload) => {
+        if (cancelled) return;
+        setGeminiError(
+          typeof payload === "string" && payload
+            ? payload
+            : "Connection failed",
+        );
+      });
+
+      active.on("toolStatus", (payload) => {
+        if (cancelled || !payload || typeof payload !== "object") return;
+        const update = payload as { name?: unknown; status?: unknown };
+        const toolName = typeof update.name === "string" ? update.name : "";
+        if (update.status === "start") {
+          setGeminiTool(describeVoiceTool(toolName));
+        } else if (update.status === "done" || update.status === "error") {
+          setGeminiTool(null);
         }
       });
 
-      geminiConnectionRef.current = connection;
-
-      connection.connect().then(() => {
-        connection.startAudioInput();
-      }).catch((err) => {
-        console.error("Failed to connect:", err);
-        setGeminiError("Failed to connect");
+      active.on("transcript", (payload) => {
+        if (cancelled || !payload || typeof payload !== "object") return;
+        const update = payload as Partial<GeminiLiveTranscriptUpdate>;
+        if (
+          (update.role !== "user" && update.role !== "assistant") ||
+          typeof update.text !== "string" ||
+          !update.text
+        ) {
+          return;
+        }
+        setGeminiLines((previous) => {
+          const next = [...previous];
+          const last = next[next.length - 1];
+          if (last && last.role === update.role) {
+            next[next.length - 1] = {
+              role: update.role,
+              text: last.text + update.text,
+            };
+          } else {
+            next.push({ role: update.role, text: update.text });
+          }
+          return next.slice(-6);
+        });
+        if (
+          update.role === "user" &&
+          pendingPermissionRef.current &&
+          !isInjectedVoiceNotice(update.text)
+        ) {
+          const decision = parseApprovalPhrase(update.text);
+          if (decision !== null) respondToVoicePermission(decision);
+        }
       });
+
+      try {
+        await active.connect();
+        if (cancelled) return;
+        await active.startAudioInput();
+      } catch (error) {
+        if (cancelled) return;
+        setGeminiError(
+          error instanceof Error ? error.message : "Connection failed",
+        );
+        setGeminiState("error");
+      }
+    };
+
+    void start().catch((error: unknown) => {
+      if (cancelled) return;
+      setGeminiError(
+        error instanceof Error ? error.message : "Connection failed",
+      );
+      setGeminiState("error");
     });
 
     return () => {
-      geminiConnectionRef.current?.disconnect();
+      cancelled = true;
+      connection?.disconnect();
+      if (geminiConnectionRef.current === connection) {
+        geminiConnectionRef.current = null;
+      }
+      const pending = pendingAgentRef.current;
+      if (pending) {
+        pendingAgentRef.current = null;
+        window.clearTimeout(pending.timeout);
+        setAgentTaskActive(false);
+      }
     };
-  }, [useGeminiLive]);
+  }, [geminiAttempt, useGeminiLive]);
+
+  useEffect(() => {
+    if (useGeminiLive) return;
+    const timer = window.setTimeout(() => {
+      if (!composer.getState().dictation) startListening();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [composer, startListening, useGeminiLive]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -623,17 +1010,55 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
   }, [endVoiceMode]);
 
   useEffect(() => {
-    if (!awaitingSendRef.current || dictation != null) return;
+    if (useGeminiLive) return;
+    if (dictation != null) {
+      hadDictationRef.current = true;
+      return;
+    }
+    // The recorder can stop itself after a short silence, so send after any
+    // dictation session ends with a transcript, not only after finishTurn.
+    if (!awaitingSendRef.current && !hadDictationRef.current) return;
     awaitingSendRef.current = false;
-    window.setTimeout(() => {
+    hadDictationRef.current = false;
+    window.clearTimeout(sendTimerRef.current);
+    sendTimerRef.current = window.setTimeout(() => {
       const state = composer.getState();
-      if (state.text.trim() && state.canSend) composer.send();
-      else startListening();
+      if (pendingPermissionRef.current) {
+        const decision = parseApprovalPhrase(state.text);
+        if (decision !== null) {
+          approvalSpeechRef.current = "";
+          composer.setText("");
+          respondToVoicePermission(decision);
+        } else if (state.text.trim()) {
+          composer.setText("");
+        }
+        if (!muted && speechMeter.getSnapshot().phase !== "error") {
+          startListening();
+        }
+        return;
+      }
+      if (state.text.trim() && state.canSend) {
+        composer.send();
+      } else if (
+        !muted &&
+        speechMeter.getSnapshot().phase !== "error"
+      ) {
+        startListening();
+      }
     }, 80);
-  }, [composer, dictation, startListening]);
+  }, [
+    composer,
+    dictation,
+    muted,
+    pendingPermission,
+    respondToVoicePermission,
+    startListening,
+    useGeminiLive,
+  ]);
 
   useEffect(() => {
     if (
+      useGeminiLive ||
       muted ||
       meter.phase !== "listening" ||
       dictation == null ||
@@ -651,11 +1076,87 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
     } else if (heardSpeechRef.current && silenceTimerRef.current == null) {
       silenceTimerRef.current = window.setTimeout(finishTurn, 1_250);
     }
-  }, [composerText, dictation, finishTurn, meter.phase, meter.volume, muted]);
+  }, [
+    composerText,
+    dictation,
+    finishTurn,
+    meter.phase,
+    meter.volume,
+    muted,
+    useGeminiLive,
+  ]);
 
-  useEffect(() => () => window.clearTimeout(silenceTimerRef.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(silenceTimerRef.current);
+      window.clearTimeout(sendTimerRef.current);
+      const pending = pendingAgentRef.current;
+      if (pending) {
+        pendingAgentRef.current = null;
+        window.clearTimeout(pending.timeout);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
+    messagesRef.current = messages;
+    const pending = pendingAgentRef.current;
+    if (!pending) return;
+    if (threadRunning) {
+      pending.sawRunning = true;
+      return;
+    }
+    const added = messages.slice(pending.baseline);
+    const assistantMessage = [...added]
+      .reverse()
+      .find((message) => messageRole(message) === "assistant");
+    if (!assistantMessage) return;
+    const hasUser = added.some((message) => messageRole(message) === "user");
+    if (!pending.sawRunning && !hasUser) return;
+    pendingAgentRef.current = null;
+    window.clearTimeout(pending.timeout);
+    setAgentTaskActive(false);
+    const reply =
+      extractMessageText(assistantMessage) ||
+      "The agent finished without a text reply.";
+    if (pending.previousText && !composer.getState().text.trim()) {
+      composer.setText(pending.previousText);
+    }
+    if (useGeminiLiveRef.current) {
+      geminiConnectionRef.current?.sendText(agentResultNotice(pending.task, reply));
+    }
+  }, [composer, messages, threadRunning]);
+
+  useEffect(() => {
+    approvalSpeechRef.current = "";
+  }, [pendingPermission?.id]);
+
+  useEffect(() => {
+    if (!pendingPermission) {
+      notifiedPermissionRef.current = null;
+      return;
+    }
+    if (!useGeminiLive) return;
+    const connection = geminiConnectionRef.current;
+    if (!connection) return;
+    if (geminiState === "speaking") {
+      if (notifiedPermissionRef.current !== pendingPermission.id) {
+        connection.interrupt();
+      }
+      return;
+    }
+    if (geminiState !== "listening") return;
+    if (notifiedPermissionRef.current === pendingPermission.id) return;
+    notifiedPermissionRef.current = pendingPermission.id;
+    connection.sendText(approvalPromptNotice());
+  }, [geminiState, pendingPermission, useGeminiLive]);
+
+  useEffect(() => {
+    if (useGeminiLive) {
+      wasRunningRef.current = threadRunning;
+      return;
+    }
     if (wasRunningRef.current && !threadRunning) {
       const lastIndex = messages.length - 1;
       const lastMessage = messages[lastIndex];
@@ -670,14 +1171,18 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
       }
     }
     wasRunningRef.current = threadRunning;
-  }, [assistant.thread, messages, startListening, threadRunning]);
+  }, [assistant.thread, messages, startListening, threadRunning, useGeminiLive]);
 
   useEffect(() => {
+    if (useGeminiLive) {
+      previousSpeechRef.current = threadSpeech;
+      return;
+    }
     if (previousSpeechRef.current && !threadSpeech && !muted) {
       startListening();
     }
     previousSpeechRef.current = threadSpeech;
-  }, [muted, startListening, threadSpeech]);
+  }, [muted, startListening, threadSpeech, useGeminiLive]);
 
   const toggleMute = () => {
     if (muted) {
@@ -693,6 +1198,75 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
     if (composer.getState().dictation) composer.stopDictation();
   };
 
+  const interruptGemini = () => {
+    const connection = geminiConnectionRef.current;
+    if (!connection) return;
+    connection.interrupt();
+  };
+
+  const toggleGeminiMute = () => {
+    const connection = geminiConnectionRef.current;
+    if (!connection) return;
+    if (geminiMuted) {
+      setGeminiMuted(false);
+      void connection.startAudioInput().catch((error: unknown) => {
+        setGeminiMuted(true);
+        setGeminiError(
+          error instanceof Error
+            ? error.message
+            : "Could not open the microphone.",
+        );
+        setGeminiState("error");
+      });
+      return;
+    }
+    setGeminiMuted(true);
+    connection.stopAudioInput();
+  };
+
+  const geminiDisplayState: VoiceOrbState =
+    geminiError || geminiState === "error"
+      ? "error"
+      : (geminiTool || agentTaskActive) && geminiState !== "speaking"
+        ? "connecting"
+        : geminiMuted && geminiState !== "speaking"
+          ? "muted"
+          : geminiState;
+
+  const geminiStatusLabel =
+    geminiDisplayState === "error"
+      ? (geminiError ?? "Voice input failed")
+      : pendingPermission
+        ? "Approval needed"
+        : geminiTool
+          ? "Working"
+          : agentTaskActive
+            ? "Agent working"
+            : geminiDisplayState === "muted"
+              ? "Microphone muted"
+              : geminiDisplayState === "speaking"
+                ? "Speaking"
+                : geminiDisplayState === "listening"
+                  ? "Listening"
+                  : geminiDisplayState === "connecting"
+                    ? "Connecting"
+                    : "Ready";
+
+  const geminiHint = pendingPermission
+    ? 'Say "approve" or "deny".'
+    : (geminiTool ??
+      (agentTaskActive && geminiDisplayState !== "speaking"
+        ? "Memo agent is working on the task…"
+        : geminiDisplayState === "listening"
+          ? "Speak now. Gemini replies out loud."
+          : geminiDisplayState === "speaking"
+            ? "Gemini is responding. Tap stop to interrupt."
+            : geminiDisplayState === "connecting"
+              ? "Connecting to Gemini Live…"
+              : geminiDisplayState === "muted"
+                ? "Unmute to talk with Gemini."
+                : ""));
+
   const orbState: VoiceOrbState = meter.phase === "error"
     ? "error"
     : muted
@@ -707,8 +1281,9 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
             ? "listening"
             : "idle";
 
-  const statusLabel =
-    meter.phase === "error"
+  const statusLabel = pendingPermission
+    ? "Approval needed"
+    : meter.phase === "error"
       ? (meter.message ?? "Voice input failed")
       : muted
         ? "Microphone muted"
@@ -731,18 +1306,82 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
       aria-modal="true"
       aria-label="Voice mode"
     >
-      <div className="drag flex h-12 shrink-0 items-center justify-between px-4">
-        <span className="text-sm font-medium">
+      <div className="drag flex h-12 shrink-0 items-center justify-between gap-3 px-4">
+        <span className="shrink-0 text-sm font-medium">
           {useGeminiLive ? "Gemini Live" : "Voice mode"}
         </span>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setUseGeminiLive(!useGeminiLive)}
-        >
-          {useGeminiLive ? "Use STT/TTS" : "Use Gemini Live"}
-        </Button>
+        <div className="no-drag flex min-w-0 items-center gap-2">
+          <label className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+            <MicIcon className="size-3.5 shrink-0" />
+            <span className="sr-only">Microphone</span>
+            <select
+              aria-label="Microphone"
+              className="h-8 max-w-44 min-w-0 rounded-md border border-border/60 bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
+              value={microphoneId}
+              onChange={(event) => selectMicrophone(event.target.value)}
+            >
+              <option value="">System default</option>
+              {microphones.map((device) => (
+                <option key={device.id} value={device.id}>
+                  {device.label}
+                </option>
+              ))}
+              {microphoneId &&
+                !microphones.some((device) => device.id === microphoneId) && (
+                  <option value={microphoneId}>Saved microphone</option>
+                )}
+            </select>
+          </label>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setUseGeminiLive(!useGeminiLive)}
+          >
+            {useGeminiLive ? "Use STT/TTS" : "Use Gemini Live"}
+          </Button>
+        </div>
       </div>
+
+      {pendingPermission && (
+        <div className="pointer-events-auto absolute left-1/2 top-16 z-10 w-[min(92vw,36rem)] -translate-x-1/2">
+          <section
+            role="alertdialog"
+            aria-label="Computer control approval"
+            className="grid gap-3 rounded-2xl border border-amber-500/35 bg-background/95 p-4 shadow-xl backdrop-blur"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                <ShieldAlertIcon className="size-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold">Allow this action?</p>
+                <p className="text-xs text-muted-foreground">
+                  Memo wants to run this on your computer for this task. Say
+                  “approve” or “deny”, or use the buttons.
+                </p>
+              </div>
+            </div>
+            <p className="rounded-lg bg-muted/60 p-3 font-mono text-xs break-words">
+              {pendingPermission.command}
+            </p>
+            <p className="rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">
+              Memo may run commands, capture screen screenshots, click, type,
+              and press keys. This permission lasts for this turn.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="outline"
+                onClick={() => respondToVoicePermission(false)}
+              >
+                Deny
+              </Button>
+              <Button onClick={() => respondToVoicePermission(true)}>
+                Approve
+              </Button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {useGeminiLive ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 pb-12">
@@ -754,9 +1393,24 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
               <div className="mb-8 max-w-xl text-center text-base text-muted-foreground">
                 {geminiError}
               </div>
-              <Button onClick={() => setUseGeminiLive(false)} variant="default">
-                Switch to STT/TTS
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button
+                  onClick={() => {
+                    setGeminiError(null);
+                    setGeminiState("connecting");
+                    setGeminiAttempt((value) => value + 1);
+                  }}
+                  variant="default"
+                >
+                  Try again
+                </Button>
+                <Button
+                  onClick={() => setUseGeminiLive(false)}
+                  variant="secondary"
+                >
+                  Use STT/TTS
+                </Button>
+              </div>
             </div>
           ) : (
             <>
@@ -764,36 +1418,68 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
                 <div
                   className={cn(
                     "absolute size-44 rounded-full bg-primary/20 blur-3xl transition-transform duration-100",
-                    geminiState === "speaking" && "scale-125",
-                    geminiState === "listening" && "scale-110",
+                    geminiDisplayState === "speaking" && "scale-125",
+                    geminiDisplayState === "listening" && "scale-110",
                   )}
                 />
                 <VoiceOrb
-                  state={geminiState}
+                  state={geminiDisplayState}
                   variant="violet"
                   className="size-64"
                 />
               </div>
 
               <p className="mt-2 min-h-6 text-sm font-medium">
-                {geminiState === "connecting" && "Connecting..."}
-                {geminiState === "listening" && "Listening"}
-                {geminiState === "speaking" && "Speaking"}
-                {geminiState === "error" && "Error"}
+                {geminiStatusLabel}
               </p>
-              <p className="mt-2 min-h-12 max-w-xl text-center text-base text-muted-foreground">
-                {geminiState === "listening" && "Speak now to talk with Gemini"}
-                {geminiState === "speaking" && "Gemini is responding"}
+              <p className="mt-2 min-h-6 max-w-xl text-center text-base text-muted-foreground">
+                {geminiHint}
               </p>
+              {geminiLines.length > 0 && (
+                <div className="mt-3 flex max-h-28 w-full max-w-xl flex-col gap-1 overflow-y-auto text-left text-sm">
+                  {geminiLines.map((line, index) => (
+                    <p
+                      key={`${line.role}-${index}`}
+                      className={
+                        line.role === "user"
+                          ? "text-foreground"
+                          : "text-muted-foreground"
+                      }
+                    >
+                      <span className="mr-2 font-medium">
+                        {line.role === "user" ? "You" : "Gemini"}
+                      </span>
+                      {line.text}
+                    </p>
+                  ))}
+                </div>
+              )}
 
               <div className="mt-10 flex items-center gap-4">
+                {geminiDisplayState === "speaking" && (
+                  <button
+                    type="button"
+                    className="flex size-12 items-center justify-center rounded-md bg-primary text-primary-foreground transition-transform hover:scale-105"
+                    onClick={interruptGemini}
+                    aria-label="Interrupt response"
+                  >
+                    <SquareIcon className="size-5" fill="currentColor" />
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="flex size-12 items-center justify-center rounded-md bg-muted text-foreground transition-transform hover:scale-105"
-                  onClick={() => geminiConnectionRef.current?.stopAudioInput()}
-                  aria-label="Mute"
+                  className={cn(
+                    "flex size-12 items-center justify-center rounded-md bg-muted text-foreground transition-transform hover:scale-105",
+                    geminiMuted && "bg-destructive text-destructive-foreground",
+                  )}
+                  onClick={toggleGeminiMute}
+                  aria-label={geminiMuted ? "Unmute microphone" : "Mute microphone"}
                 >
-                  <MicOffIcon className="size-5" />
+                  {geminiMuted ? (
+                    <MicOffIcon className="size-5" />
+                  ) : (
+                    <MicIcon className="size-5" />
+                  )}
                 </button>
                 <button
                   type="button"
@@ -804,6 +1490,9 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
                   <PhoneOffIcon className="size-6" />
                 </button>
               </div>
+              <p className="mt-5 text-xs text-muted-foreground">
+                Speak naturally · Esc to close
+              </p>
             </>
           )}
         </div>
@@ -831,13 +1520,29 @@ const VoiceModeOverlay: FC<VoiceModeOverlayProps> = ({ onClose }) => {
 
         <p className="mt-2 min-h-6 text-sm font-medium">{statusLabel}</p>
         <p className="mt-2 min-h-12 max-w-xl text-center text-base text-muted-foreground">
-          {composerText.trim() ||
-            (meter.phase === "error"
-              ? "Check that a microphone is connected and allowed, then try again."
-              : "Go ahead, I’m listening.")}
+          {pendingPermission
+            ? 'Say "approve" or "deny".'
+            : composerText.trim() ||
+              (meter.phase === "error"
+                ? "Check that a microphone is connected and allowed, then try again."
+                : "Go ahead, I’m listening.")}
         </p>
 
         <div className="mt-10 flex items-center gap-4">
+          {meter.phase === "error" && (
+            <Button
+              type="button"
+              variant="default"
+              size="sm"
+              className="rounded-full"
+              onClick={() => {
+                setMuted(false);
+                startListening();
+              }}
+            >
+              Try again
+            </Button>
+          )}
           <button
             type="button"
             className={cn(

@@ -18,8 +18,10 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import { useAgents, type AgentProfile } from "@/agents/agent-provider";
+import { AgentAvatar } from "@/agents/agent-activity";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 export type Routine = Readonly<{
   id: string;
@@ -105,6 +107,27 @@ function useAgentRoutines() {
   return { routines, persist };
 }
 
+const COMPUTER_OPTIONS = [
+  {
+    id: "host",
+    label: "Desktop",
+    description: "This computer",
+    Icon: MonitorIcon,
+  },
+  {
+    id: "local_vm",
+    label: "Local VM",
+    description: "Shared sandbox",
+    Icon: PackageIcon,
+  },
+  {
+    id: "vps",
+    label: "VPS",
+    description: "Remote desktop",
+    Icon: CloudIcon,
+  },
+] as const;
+
 export function AgentComputerSection({
   agent,
 }: Readonly<{ agent: AgentProfile }>) {
@@ -160,73 +183,70 @@ export function AgentComputerSection({
   };
 
   return (
-    <>
+    <section className="grid gap-3">
       <div className="grid grid-cols-3 gap-2" aria-label="Agent actions">
-        <button
-          type="button"
-          disabled={switchingComputer}
-          aria-pressed={agent.computerTarget === "host"}
-          onClick={() => void chooseComputer("host")}
-          className={`grid min-h-20 place-items-center gap-1 rounded-xl border p-2 text-xs transition-colors ${
-            agent.computerTarget === "host"
-              ? "border-primary bg-primary/10 text-primary"
-              : "border-border/70 bg-muted/25 hover:bg-muted/50"
-          }`}
-        >
-          <MonitorIcon className="size-5" />
-          <span>Desktop</span>
-        </button>
-        <button
-          type="button"
-          disabled={switchingComputer}
-          aria-pressed={agent.computerTarget === "local_vm"}
-          onClick={() => void chooseComputer("local_vm")}
-          className={`grid min-h-20 place-items-center gap-1 rounded-xl border p-2 text-xs transition-colors ${
-            agent.computerTarget === "local_vm"
-              ? "border-primary bg-primary/10 text-primary"
-              : "border-border/70 bg-muted/25 hover:bg-muted/50"
-          }`}
-        >
-          {switchingComputer ? (
-            <LoaderCircleIcon className="size-5 animate-spin" />
-          ) : (
-            <PackageIcon className="size-5" />
-          )}
-          <span>Local VM</span>
-        </button>
-        <button
-          type="button"
-          disabled={switchingComputer}
-          aria-pressed={agent.computerTarget === "vps"}
-          onClick={() => void chooseComputer("vps")}
-          className={`grid min-h-20 place-items-center gap-1 rounded-xl border p-2 text-xs transition-colors ${
-            agent.computerTarget === "vps"
-              ? "border-primary bg-primary/10 text-primary"
-              : "border-border/70 bg-muted/25 hover:bg-muted/50"
-          }`}
-        >
-          <CloudIcon className="size-5" />
-          <span>VPS</span>
-        </button>
+        {COMPUTER_OPTIONS.map(({ id, label, description, Icon }) => {
+          const selected = agent.computerTarget === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              disabled={switchingComputer}
+              aria-pressed={selected}
+              onClick={() => void chooseComputer(id)}
+              className={cn(
+                "grid min-h-24 place-items-center gap-1.5 rounded-2xl border p-2.5 text-xs transition-all",
+                selected
+                  ? "border-brand/50 bg-brand/10 text-brand shadow-sm"
+                  : "border-border/60 bg-card/50 hover:border-border hover:bg-muted/40",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-9 items-center justify-center rounded-xl",
+                  selected ? "bg-brand/15" : "bg-muted/60",
+                )}
+              >
+                {switchingComputer && selected ? (
+                  <LoaderCircleIcon className="size-4 animate-spin" />
+                ) : (
+                  <Icon className="size-4" />
+                )}
+              </span>
+              <span className="font-medium">{label}</span>
+              <span className="text-[10px] text-muted-foreground">
+                {description}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {computerError && (
-        <p role="alert" className="text-xs text-destructive">
+        <p
+          role="alert"
+          className="rounded-xl border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+        >
           {computerError}
         </p>
       )}
 
-      <div className="grid gap-2">
-        <div className="flex items-center justify-between">
-          <div>
-            <p className="text-sm font-medium">Desktop preview</p>
-            <p className="text-xs text-muted-foreground">
-              {agent.computerTarget === "local_vm"
-                ? "Local VM on this computer"
-                : agent.computerTarget === "vps"
-                  ? "Remote VPS"
-                  : "This agent uses your computer"}
-            </p>
+      <div className="grid gap-2 rounded-2xl border border-border/60 bg-card/50 p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-8 items-center justify-center rounded-xl bg-muted/60 text-muted-foreground">
+              <MonitorUpIcon className="size-4" />
+            </span>
+            <div>
+              <p className="text-xs font-semibold">Desktop preview</p>
+              <p className="text-[10px] text-muted-foreground">
+                {agent.computerTarget === "local_vm"
+                  ? "Local VM on this computer"
+                  : agent.computerTarget === "vps"
+                    ? "Remote VPS"
+                    : "This agent uses your computer"}
+              </p>
+            </div>
           </div>
           {agent.computerTarget !== "host" && (
             <Button
@@ -245,7 +265,7 @@ export function AgentComputerSection({
             </Button>
           )}
         </div>
-        <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-border/70 bg-black/80">
+        <div className="flex aspect-video items-center justify-center overflow-hidden rounded-xl border border-border/60 bg-black/80">
           {preview ? (
             <img
               src={preview}
@@ -253,7 +273,7 @@ export function AgentComputerSection({
               className="size-full object-contain"
             />
           ) : (
-            <div className="grid justify-items-center gap-2 px-6 text-center text-xs text-muted-foreground">
+            <div className="grid justify-items-center gap-2 px-6 text-center text-[11px] text-muted-foreground">
               <MonitorUpIcon className="size-6" />
               <span>
                 {previewError ||
@@ -265,7 +285,7 @@ export function AgentComputerSection({
           )}
         </div>
       </div>
-    </>
+    </section>
   );
 }
 
@@ -306,11 +326,11 @@ export function AgentRoutines({
   };
 
   return (
-    <div className="grid gap-3">
+    <section className="grid gap-3">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <p className="text-sm font-medium">Routines</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs font-semibold">Routines</p>
+          <p className="text-[11px] text-muted-foreground">
             Schedules are saved separately for {agent.name}.
           </p>
         </div>
@@ -320,6 +340,7 @@ export function AgentRoutines({
           variant="outline"
           aria-expanded={showRoutineForm}
           onClick={() => setShowRoutineForm((value) => !value)}
+          className="rounded-full px-3"
         >
           <CalendarPlusIcon /> Schedule routine
         </Button>
@@ -327,17 +348,18 @@ export function AgentRoutines({
 
       {showRoutineForm && (
         <form
-          className="grid gap-2 rounded-xl bg-muted/35 p-3"
+          className="grid gap-2 rounded-2xl border border-border/60 bg-muted/25 p-3"
           onSubmit={addRoutine}
         >
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
             placeholder="Routine name"
+            className="rounded-xl"
             required
           />
           <textarea
-            className="min-h-20 resize-y rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
+            className="min-h-20 resize-y rounded-xl border border-input bg-background px-3 py-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
             placeholder="What should this agent do?"
@@ -345,7 +367,7 @@ export function AgentRoutines({
           />
           <div className="grid grid-cols-[1fr_110px] gap-2">
             <select
-              className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+              className="h-9 rounded-xl border border-input bg-background px-2 text-xs"
               value={cadence}
               onChange={(event) =>
                 setCadence(event.target.value as Routine["cadence"])
@@ -359,10 +381,11 @@ export function AgentRoutines({
               type="time"
               value={time}
               onChange={(event) => setTime(event.target.value)}
+              className="rounded-xl"
               required
             />
           </div>
-          <Button type="submit" size="sm">
+          <Button type="submit" size="sm" className="rounded-full">
             <PlusIcon /> Schedule routine
           </Button>
         </form>
@@ -372,15 +395,17 @@ export function AgentRoutines({
         {agentRoutines.map((routine) => (
           <div
             key={routine.id}
-            className="grid gap-1 rounded-xl border border-border/60 p-3"
+            className="grid gap-2 rounded-2xl border border-border/60 bg-card/50 p-3"
           >
-            <div className="flex items-start gap-2">
-              <CalendarClockIcon className="mt-0.5 size-4 shrink-0 text-primary" />
+            <div className="flex items-start gap-2.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                <CalendarClockIcon className="size-4" />
+              </span>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">
+                <p className="truncate text-xs font-semibold">
                   {routine.name}
                 </p>
-                <p className="line-clamp-2 text-xs text-muted-foreground">
+                <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">
                   {routine.prompt}
                 </p>
               </div>
@@ -392,17 +417,22 @@ export function AgentRoutines({
                 onClick={() =>
                   persist(routines.filter((item) => item.id !== routine.id))
                 }
+                className="text-muted-foreground hover:text-destructive"
               >
                 <Trash2Icon />
               </Button>
             </div>
-            <div className="flex items-center justify-between pl-6 text-xs text-muted-foreground">
+            <div className="flex items-center justify-between pl-10 text-[10px] text-muted-foreground">
               <span>Next {nextRun(routine)}</span>
               <button
                 type="button"
-                className={
-                  routine.enabled ? "text-primary" : "text-muted-foreground"
-                }
+                aria-pressed={routine.enabled}
+                className={cn(
+                  "rounded-full px-2 py-0.5 font-medium transition-colors",
+                  routine.enabled
+                    ? "bg-emerald-500/10 text-emerald-700 ring-1 ring-emerald-500/15 dark:text-emerald-300"
+                    : "bg-muted text-muted-foreground",
+                )}
                 onClick={() =>
                   persist(
                     routines.map((item) =>
@@ -419,12 +449,12 @@ export function AgentRoutines({
           </div>
         ))}
         {agentRoutines.length === 0 && (
-          <p className="py-3 text-center text-xs text-muted-foreground">
+          <div className="rounded-2xl border border-dashed border-border/70 bg-muted/15 px-3 py-5 text-center text-[11px] text-muted-foreground">
             No routines scheduled.
-          </p>
+          </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -434,9 +464,26 @@ export function AgentDesktopPanel({
   agent: AgentProfile;
 }>) {
   return (
-    <aside className="fixed right-3 top-[6.5rem] bottom-3 z-[60] w-[320px] overflow-y-auto rounded-lg border border-border bg-popover shadow-xl xl:w-[360px]">
-      <div className="grid gap-4 p-3">
+    <aside className="fixed right-3 top-[6.5rem] bottom-3 z-[60] w-[320px] overflow-y-auto rounded-3xl border border-border/70 bg-popover/95 p-4 shadow-xl backdrop-blur xl:w-[380px]">
+      <div className="grid gap-5">
+        <div className="flex items-center gap-3 rounded-2xl border border-border/50 bg-muted/20 p-3">
+          <span className="flex size-10 items-center justify-center rounded-2xl bg-card ring-1 ring-border/50">
+            <AgentAvatar
+              agentId={agent.id}
+              body={agent.body}
+              color={agent.color}
+              className="size-8"
+            />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">{agent.name}</p>
+            <p className="truncate text-[11px] text-muted-foreground">
+              {agent.role}
+            </p>
+          </div>
+        </div>
         <AgentComputerSection agent={agent} />
+        <div className="h-px bg-border/60" />
         <AgentRoutines agent={agent} />
       </div>
     </aside>
