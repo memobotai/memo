@@ -41,7 +41,13 @@ test("binary workflow creates releases automatically from the main branch versio
   assert.match(workflow, /push:[\s\S]*branches:\s*[\s\S]*- main/);
   assert.match(workflow, /version="\$\(node -p "require\('\.\/package\.json'\)\.version"\)"/);
   assert.match(workflow, /tag="v\$\{version\}"/);
-  assert.match(workflow, /gh release view "\$\{tag\}"/);
+  assert.match(workflow, /gh release view "\$\{tag\}" --repo "\$\{GITHUB_REPOSITORY\}" --json assets/);
+  assert.match(workflow, /memo-linux-\$\{tag\}\.tar\.gz/);
+  assert.match(workflow, /memo-windows-\$\{tag\}\.zip/);
+  assert.match(workflow, /memo-macos-\$\{tag\}\.zip/);
+  assert.match(workflow, /memo-desktop-\*\.tar\.gz/);
+  assert.match(workflow, /memo-desktop-win32-\*\.zip/);
+  assert.match(workflow, /memo-desktop-darwin-\*\.zip/);
   assert.match(workflow, /should_build=false/);
   assert.match(workflow, /if: needs\.prepare\.outputs\.should_build == 'true'/);
   assert.match(workflow, /needs: \[prepare, build\]/);
