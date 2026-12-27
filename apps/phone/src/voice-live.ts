@@ -351,7 +351,7 @@ export class GeminiLiveConnection {
 
     const setupMessage = {
       setup: {
-        model: `models/${this.config.model || "gemini-3.8-live"}`,
+        model: `models/${this.config.model || "gemini-live-1"}`,
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
@@ -360,6 +360,12 @@ export class GeminiLiveConnection {
                 voiceName: this.config.voice || "Aoede",
               },
             },
+          },
+        },
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            prefixPaddingMs: 100,
+            silenceDurationMs: 500,
           },
         },
         systemInstruction: {

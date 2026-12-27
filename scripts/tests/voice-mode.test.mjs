@@ -167,6 +167,12 @@ test("voice mode can interrupt Gemini Live replies on phone and desktop", () => 
   assert.match(phoneVoiceMode, /interruptSpeech/);
   assert.match(phoneVoiceMode, /Interrupt response/);
   assert.match(phoneVoiceMode, /ALLOW_MIC_DURING_PLAYBACK/);
+  assert.match(phoneVoiceMode, /useAudioPlaylist/);
+  assert.match(phoneVoiceMode, /GEMINI_STREAM_CHUNK_BYTES/);
+  assert.match(phoneVoiceLive, /realtimeInputConfig/);
+  assert.match(phoneVoiceLive, /silenceDurationMs: 500/);
+  assert.match(gemini, /realtimeInputConfig/);
+  assert.match(gemini, /silenceDurationMs: 500/);
   assert.match(phoneVoiceLive, /interrupt\(\)/);
   assert.match(phoneVoiceLive, /suppressModelTurn/);
   assert.match(voice, /isInjectedVoiceNotice/);
@@ -177,7 +183,7 @@ test("gateway proxies Gemini Live with the current protocol", () => {
   assert.match(realtime, /from fastapi import WebSocket/);
   assert.match(realtime, /client_ws\.receive\(\)/);
   assert.match(realtime, /normalize_client_message/);
-  assert.match(realtime, /gemini-3\.8-live/);
+  assert.match(realtime, /gemini-live-1/);
   assert.doesNotMatch(realtime, /mediaChunks/);
   assert.match(keysPanel, /Gemini API key/);
   assert.match(preload, /getGeminiKeyStatus/);

@@ -3,7 +3,7 @@ import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
-  useAudioPlayer,
+  useAudioPlaylist,
   useAudioRecorder,
   useAudioRecorderState,
   useAudioStream,
@@ -81,6 +81,10 @@ const STREAM_ENCODING: "float32" | "int16" =
 // Keep the microphone open during Gemini playback on Android so the user can
 // interrupt by speaking. On iOS the record session can mute playback.
 const ALLOW_MIC_DURING_PLAYBACK = Platform.OS === "android";
+
+// Start playback once about half a second of audio is buffered, then keep
+// queuing chunks while Gemini streams the rest of the reply.
+const GEMINI_STREAM_CHUNK_BYTES = 24_000;
 
 type VoicePhase =
   | "connecting"
@@ -238,16 +242,24 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
 
   const liveRef = useRef<GeminiLiveConnection | null>(null);
   const audioStartedRef = useRef(false);
-  const audioPlayer = useAudioPlayer(null, {
-    updateInterval: 100,
-    keepAudioSessionActive: true,
-  });
-  const audioPlayerRef = useRef(audioPlayer);
-  const audioStopRef = useRef<(() => void) | null>(null);
-  const audioFileCleanupRef = useRef<(() => void) | null>(null);
-  const geminiAudioChunksRef = useRef<Uint8Array[]>([]);
+  const audioPlaylist = useAudioPlaylist({ sources: [], updateInterval: 80 });
+  const audioPlaylistRef = useRef(audioPlaylist);
+  const geminiAudioPendingRef = useRef<Uint8Array[]>([]);
+  const geminiAudioPendingBytesRef = useRef(0);
   const geminiAudioSampleRateRef = useRef(24_000);
-  const geminiAudioBytesRef = useRef(0);
+  const geminiAudioFilesRef = useRef<File[]>([]);
+  const geminiStreamStartedRef = useRef(false);
+  const geminiStreamFinishedRef = useRef(false);
+  const geminiStreamTurnDoneRef = useRef(false);
+  const geminiStreamTokenRef = useRef(0);
+  const geminiStreamTrackCountRef = useRef(0);
+  const geminiStreamFileSeqRef = useRef(0);
+  const geminiStreamWriteChainRef = useRef<Promise<void>>(Promise.resolve());
+  const geminiStreamFlushesPendingRef = useRef(0);
+  const geminiPlaybackGuardRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  const geminiQueuedBytesRef = useRef(0);
   const geminiInputRunningRef = useRef(false);
   const streamBuffersRef = useRef(0);
   const streamLevelRef = useRef(0);
@@ -305,28 +317,51 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
     onFinished?.();
   }, []);
 
-  const stopAudioPlayback = useCallback(() => {
-    const stop = audioStopRef.current;
-    audioStopRef.current = null;
-    stop?.();
-    try {
-      audioPlayerRef.current.pause();
-    } catch {
-      // The player is already stopped.
+  const deleteGeminiAudioFiles = useCallback(() => {
+    const files = geminiAudioFilesRef.current;
+    geminiAudioFilesRef.current = [];
+    for (const file of files) {
+      try {
+        file.delete();
+      } catch {
+        // The temporary file is already gone.
+      }
     }
-    audioFileCleanupRef.current?.();
-    audioFileCleanupRef.current = null;
   }, []);
+
+  const resetGeminiStream = useCallback(() => {
+    if (geminiPlaybackGuardRef.current) {
+      clearTimeout(geminiPlaybackGuardRef.current);
+      geminiPlaybackGuardRef.current = null;
+    }
+    geminiAudioPendingRef.current = [];
+    geminiAudioPendingBytesRef.current = 0;
+    geminiQueuedBytesRef.current = 0;
+    geminiStreamStartedRef.current = false;
+    geminiStreamFinishedRef.current = false;
+    geminiStreamTurnDoneRef.current = false;
+    geminiStreamTokenRef.current = 0;
+    geminiStreamTrackCountRef.current = 0;
+  }, []);
+
+  const stopGeminiPlayback = useCallback(() => {
+    try {
+      audioPlaylistRef.current.pause();
+      audioPlaylistRef.current.clear();
+    } catch {
+      // The playlist is already stopped.
+    }
+    deleteGeminiAudioFiles();
+  }, [deleteGeminiAudioFiles]);
 
   const haltSpeech = useCallback(() => {
     speechTokenRef.current += 1;
     speakingRef.current = false;
     setSpeaking(false);
-    geminiAudioChunksRef.current = [];
-    geminiAudioBytesRef.current = 0;
-    stopAudioPlayback();
+    resetGeminiStream();
+    stopGeminiPlayback();
     void Speech.stop().catch(() => undefined);
-  }, [stopAudioPlayback]);
+  }, [resetGeminiStream, stopGeminiPlayback]);
 
   const speakText = useCallback(
     (text: string, onFinished?: () => void) => {
@@ -362,97 +397,6 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
         });
     },
     [finishSpeech],
-  );
-
-  const playWavAudio = useCallback(
-    (
-      wav: Uint8Array,
-      sampleRate: number,
-      token: number,
-      onFinished: (played: boolean) => void,
-    ): boolean => {
-      if (Platform.OS === "web") return false;
-      const player = audioPlayerRef.current;
-      let stopped = false;
-      let settled = false;
-      let subscription: { remove: () => void } | null = null;
-      let safetyTimer: ReturnType<typeof setTimeout> | null = null;
-      let stopPlayback: (() => void) | null = null;
-
-      const cleanup = () => {
-        if (safetyTimer) {
-          clearTimeout(safetyTimer);
-          safetyTimer = null;
-        }
-        subscription?.remove();
-        subscription = null;
-        if (stopPlayback && audioStopRef.current === stopPlayback) {
-          audioStopRef.current = null;
-        }
-      };
-
-      stopPlayback = () => {
-        stopped = true;
-        cleanup();
-      };
-
-      const finish = (played: boolean) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (speechTokenRef.current === token) {
-          onFinished(played);
-        }
-      };
-
-      audioStopRef.current = stopPlayback;
-
-      void (async () => {
-        try {
-          if (stopped || speechTokenRef.current !== token) return;
-          audioFileCleanupRef.current?.();
-          audioFileCleanupRef.current = null;
-          const file = new File(
-            Paths.cache,
-            `memo-gemini-${Date.now()}.wav`,
-          );
-          await file.write(wav);
-          if (stopped || speechTokenRef.current !== token) {
-            try {
-              file.delete();
-            } catch {
-              // The temporary file is already gone.
-            }
-            return;
-          }
-          audioFileCleanupRef.current = () => {
-            try {
-              file.delete();
-            } catch {
-              // The temporary file is already gone.
-            }
-          };
-          subscription = player.addListener(
-            "playbackStatusUpdate",
-            (status) => {
-              if (status.didJustFinish) finish(true);
-            },
-          );
-          player.replace({ uri: file.uri });
-          player.play();
-          const durationMs = Math.max(
-            1000,
-            ((wav.byteLength - 44) / 2 / Math.max(1, sampleRate)) * 1000,
-          );
-          safetyTimer = setTimeout(() => finish(true), durationMs + 3000);
-        } catch (reason) {
-          console.warn("[voice] Gemini audio playback failed", reason);
-          finish(false);
-        }
-      })();
-      return true;
-    },
-    [],
   );
 
   const restoreDraft = useCallback(
@@ -733,101 +677,202 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
     })();
   }, [fallbackToStt, startGeminiInput, stopGeminiInput]);
 
+  const completeGeminiPlayback = useCallback(
+    (token: number) => {
+      if (
+        !token ||
+        speechTokenRef.current !== token ||
+        !useGeminiLiveRef.current
+      ) {
+        return;
+      }
+      const playedAudio = geminiStreamStartedRef.current;
+      const text = assistantTurnRef.current.trim();
+      assistantTurnRef.current = "";
+      resetGeminiStream();
+      stopGeminiPlayback();
+      const resumeAfterSpeech = () => {
+        if (!useGeminiLiveRef.current) return;
+        if (mutedRef.current) {
+          setPhase("muted");
+          return;
+        }
+        resumeGeminiInput();
+      };
+      if (!playedAudio && text) {
+        speakText(text, resumeAfterSpeech);
+        return;
+      }
+      finishSpeech(token, resumeAfterSpeech);
+    },
+    [
+      finishSpeech,
+      resetGeminiStream,
+      resumeGeminiInput,
+      speakText,
+      stopGeminiPlayback,
+    ],
+  );
+
+  const tryFinishGeminiTurn = useCallback(() => {
+    if (!geminiStreamTurnDoneRef.current) return;
+    if (
+      geminiAudioPendingBytesRef.current > 0 ||
+      geminiStreamFlushesPendingRef.current > 0
+    ) {
+      return;
+    }
+    const token = geminiStreamTokenRef.current;
+    if (!geminiStreamStartedRef.current) {
+      // No Gemini audio arrived; fall back to the transcript when present.
+      const fallbackToken = ++speechTokenRef.current;
+      geminiStreamTokenRef.current = fallbackToken;
+      completeGeminiPlayback(fallbackToken);
+      return;
+    }
+    if (!geminiStreamFinishedRef.current) return;
+    completeGeminiPlayback(token);
+  }, [completeGeminiPlayback]);
+
+  const flushGeminiAudio = useCallback(
+    async (force: boolean): Promise<void> => {
+      const pendingBytes = geminiAudioPendingBytesRef.current;
+      if (pendingBytes === 0) return;
+      if (!force && pendingBytes < GEMINI_STREAM_CHUNK_BYTES) return;
+
+      const chunks = geminiAudioPendingRef.current;
+      geminiAudioPendingRef.current = [];
+      geminiAudioPendingBytesRef.current = 0;
+
+      if (geminiStreamTokenRef.current === 0) {
+        geminiStreamTokenRef.current = ++speechTokenRef.current;
+      }
+      const token = geminiStreamTokenRef.current;
+      const sampleRate = geminiAudioSampleRateRef.current || 24_000;
+      const totalBytes = chunks.reduce(
+        (sum, chunk) => sum + chunk.byteLength,
+        0,
+      );
+      const pcm = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        pcm.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      const wav = wavFromPcm16(pcm, sampleRate);
+      const file = new File(
+        Paths.cache,
+        `memo-gemini-${Date.now()}-${geminiStreamFileSeqRef.current++}.wav`,
+      );
+      try {
+        await file.write(wav);
+        if (speechTokenRef.current !== token || !useGeminiLiveRef.current) {
+          try {
+            file.delete();
+          } catch {
+            // The temporary file is already gone.
+          }
+          return;
+        }
+        if (!geminiStreamStartedRef.current) {
+          // On iOS release the record-only audio session before playback,
+          // then reopen the microphone when the reply finishes. Keeping the
+          // stream open would mute playback there. On Android keep it open
+          // for barge-in.
+          const keepInputDuringSpeech =
+            ALLOW_MIC_DURING_PLAYBACK && geminiInputRunningRef.current;
+          if (!keepInputDuringSpeech) {
+            audioStartedRef.current = false;
+            stopGeminiInput();
+          }
+          await setAudioModeAsync({
+            allowsRecording: keepInputDuringSpeech,
+            playsInSilentMode: true,
+          }).catch(() => undefined);
+          if (speechTokenRef.current !== token || !useGeminiLiveRef.current) {
+            try {
+              file.delete();
+            } catch {
+              // The temporary file is already gone.
+            }
+            return;
+          }
+        }
+        const playlist = audioPlaylistRef.current;
+        const wasFinished = geminiStreamFinishedRef.current;
+        const trackIndex = geminiStreamTrackCountRef.current;
+        geminiAudioFilesRef.current.push(file);
+        playlist.add({ uri: file.uri, name: `Gemini reply ${trackIndex + 1}` });
+        geminiStreamTrackCountRef.current += 1;
+        geminiQueuedBytesRef.current += wav.byteLength - 44;
+        geminiStreamFinishedRef.current = false;
+        if (!geminiStreamStartedRef.current) {
+          geminiStreamStartedRef.current = true;
+          speakingRef.current = true;
+          setSpeaking(true);
+          setPhase("speaking");
+        }
+        if (wasFinished) {
+          try {
+            playlist.skipTo(trackIndex);
+          } catch {
+            // The playlist restarts from the first track when it plays.
+          }
+        }
+        if (!playlist.playing) playlist.play();
+      } catch (reason) {
+        console.warn("[voice] Gemini audio playback failed", reason);
+        try {
+          file.delete();
+        } catch {
+          // The temporary file is already gone.
+        }
+        if (geminiStreamTrackCountRef.current === 0) {
+          geminiStreamStartedRef.current = false;
+          speakingRef.current = false;
+          setSpeaking(false);
+        }
+      }
+    },
+    [stopGeminiInput],
+  );
+
+  const queueGeminiAudioFlush = useCallback(
+    (force: boolean) => {
+      geminiStreamFlushesPendingRef.current += 1;
+      geminiStreamWriteChainRef.current = geminiStreamWriteChainRef.current
+        .then(() => flushGeminiAudio(force))
+        .catch((reason) => {
+          console.warn("[voice] Gemini audio stream failed", reason);
+        })
+        .finally(() => {
+          geminiStreamFlushesPendingRef.current -= 1;
+          tryFinishGeminiTurn();
+        });
+    },
+    [flushGeminiAudio, tryFinishGeminiTurn],
+  );
+
   const finishGeminiTurn = useCallback(() => {
     if (turnTimerRef.current) {
       clearTimeout(turnTimerRef.current);
       turnTimerRef.current = null;
     }
-    const text = assistantTurnRef.current.trim();
-    assistantTurnRef.current = "";
-    const chunks = geminiAudioChunksRef.current;
-    const sampleRate = geminiAudioSampleRateRef.current || 24_000;
-    geminiAudioChunksRef.current = [];
-    geminiAudioBytesRef.current = 0;
-    if (!text && chunks.length === 0) return;
-    setPhase("speaking");
-    // On iOS release the record-only audio session before playback, then
-    // reopen the microphone when the reply finishes. Keeping the stream open
-    // would mute playback there. On Android keep it open for barge-in.
-    const keepInputDuringSpeech =
-      ALLOW_MIC_DURING_PLAYBACK && geminiInputRunningRef.current;
-    if (!keepInputDuringSpeech) {
-      audioStartedRef.current = false;
-      stopGeminiInput();
+    geminiStreamTurnDoneRef.current = true;
+    if (geminiPlaybackGuardRef.current) {
+      clearTimeout(geminiPlaybackGuardRef.current);
     }
-    const token = ++speechTokenRef.current;
-    speakingRef.current = true;
-    setSpeaking(true);
-    const resumeAfterSpeech = () => {
-      if (!useGeminiLiveRef.current) return;
-      if (mutedRef.current) {
-        setPhase("muted");
-        return;
-      }
-      resumeGeminiInput();
-    };
-    const fallbackToTranscript = () => {
-      if (speechTokenRef.current !== token || !useGeminiLiveRef.current) {
-        return;
-      }
-      if (!text) {
-        resumeAfterSpeech();
-        return;
-      }
-      speakText(text, resumeAfterSpeech);
-    };
-    void setAudioModeAsync({
-      allowsRecording: keepInputDuringSpeech,
-      playsInSilentMode: true,
-    })
-      .catch(() => undefined)
-      .then(() => {
-        if (speechTokenRef.current !== token || !useGeminiLiveRef.current) {
-          return;
-        }
-        if (chunks.length > 0) {
-          const totalBytes = chunks.reduce(
-            (sum, chunk) => sum + chunk.byteLength,
-            0,
-          );
-          const pcm = new Uint8Array(totalBytes);
-          let offset = 0;
-          for (const chunk of chunks) {
-            pcm.set(chunk, offset);
-            offset += chunk.byteLength;
-          }
-          const wav = wavFromPcm16(pcm, sampleRate);
-          const started = playWavAudio(
-            wav,
-            sampleRate,
-            token,
-            (played) => {
-              if (
-                speechTokenRef.current !== token ||
-                !useGeminiLiveRef.current
-              ) {
-                return;
-              }
-              finishSpeech(token, () => {
-                if (played) {
-                  resumeAfterSpeech();
-                } else {
-                  fallbackToTranscript();
-                }
-              });
-            },
-          );
-          if (started) return;
-        }
-        fallbackToTranscript();
-      });
-  }, [
-    finishSpeech,
-    playWavAudio,
-    resumeGeminiInput,
-    speakText,
-    stopGeminiInput,
-  ]);
+    const sampleRate = geminiAudioSampleRateRef.current || 24_000;
+    const queuedMs =
+      (geminiQueuedBytesRef.current / 2 / Math.max(1, sampleRate)) * 1000;
+    geminiPlaybackGuardRef.current = setTimeout(() => {
+      geminiPlaybackGuardRef.current = null;
+      if (!geminiStreamTurnDoneRef.current) return;
+      const token = geminiStreamTokenRef.current;
+      if (token) completeGeminiPlayback(token);
+    }, Math.max(1500, queuedMs + 3000));
+    queueGeminiAudioFlush(true);
+  }, [completeGeminiPlayback, queueGeminiAudioFlush]);
 
   const startSttListening = useCallback(async () => {
     if (useGeminiLiveRef.current || mutedRef.current) return;
@@ -1011,8 +1056,20 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
   }, [handleGeminiTool]);
 
   useEffect(() => {
-    audioPlayerRef.current = audioPlayer;
-  }, [audioPlayer]);
+    audioPlaylistRef.current = audioPlaylist;
+  }, [audioPlaylist]);
+
+  useEffect(() => {
+    const subscription = audioPlaylist.addListener(
+      "playlistStatusUpdate",
+      (status) => {
+        if (!status.didJustFinish) return;
+        geminiStreamFinishedRef.current = true;
+        tryFinishGeminiTurn();
+      },
+    );
+    return () => subscription.remove();
+  }, [audioPlaylist, tryFinishGeminiTurn]);
 
   // Gemini Live connection and microphone stream.
   useEffect(() => {
@@ -1128,11 +1185,19 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
         }
         const bytes = decodeBase64(chunk.data);
         if (!bytes.byteLength) return;
-        if (geminiAudioBytesRef.current + bytes.byteLength > 16 * 1024 * 1024) {
+        if (
+          geminiAudioPendingBytesRef.current + bytes.byteLength >
+          16 * 1024 * 1024
+        ) {
           return;
         }
-        geminiAudioChunksRef.current.push(bytes);
-        geminiAudioBytesRef.current += bytes.byteLength;
+        geminiAudioPendingRef.current.push(bytes);
+        geminiAudioPendingBytesRef.current += bytes.byteLength;
+        if (
+          geminiAudioPendingBytesRef.current >= GEMINI_STREAM_CHUNK_BYTES
+        ) {
+          queueGeminiAudioFlush(false);
+        }
       });
 
       active.on("interrupted", () => {
@@ -1153,7 +1218,7 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
         if (turnTimerRef.current) clearTimeout(turnTimerRef.current);
         turnTimerRef.current = setTimeout(() => {
           if (!cancelled) finishGeminiTurn();
-        }, 250);
+        }, 50);
       });
 
       try {
@@ -1241,6 +1306,7 @@ export function VoiceMode({ onClose }: Readonly<{ onClose: () => void }>) {
     finishGeminiTurn,
     geminiAttempt,
     haltSpeech,
+    queueGeminiAudioFlush,
     respondToVoicePermission,
     resumeGeminiInput,
     startGeminiInput,

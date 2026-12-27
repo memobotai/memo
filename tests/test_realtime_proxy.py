@@ -56,11 +56,11 @@ class RealtimeProxyTests(TestCase):
             {"setup": {"model": "models/old-model", "responseModalities": ["AUDIO"]}}
         )
         normalized = json.loads(normalize_client_message(payload))
-        self.assertEqual(normalized["setup"]["model"], "models/gemini-3.8-live")
+        self.assertEqual(normalized["setup"]["model"], "models/gemini-live-1")
 
         with mock.patch.dict("os.environ", {"GEMINI_LIVE_MODEL": "gemini-live-1"}):
             self.assertEqual(_live_model(), "models/gemini-live-1")
-            self.assertEqual(_live_model("gemini-3.8-live"), "models/gemini-live-1")
+            self.assertEqual(_live_model("gemini-live-1"), "models/gemini-live-1")
         with mock.patch.dict(
             "os.environ",
             {
@@ -102,7 +102,7 @@ class RealtimeProxyTests(TestCase):
                     json.dumps(
                         {
                             "setup": {
-                                "model": "models/gemini-3.8-live",
+                                "model": "models/gemini-live-1",
                                 "generationConfig": {"responseModalities": ["AUDIO"]},
                             }
                         }
@@ -123,7 +123,7 @@ class RealtimeProxyTests(TestCase):
 
         self.assertEqual(len(server.sent), 2)
         setup = json.loads(server.sent[0])
-        self.assertEqual(setup["setup"]["model"], "models/gemini-3.8-live")
+        self.assertEqual(setup["setup"]["model"], "models/gemini-live-1")
         self.assertEqual(
             setup["setup"]["generationConfig"]["responseModalities"], ["AUDIO"]
         )

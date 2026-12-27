@@ -14,7 +14,7 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);
   assert.match(workflow, /softprops\/action-gh-release@v2/);
-  assert.match(workflow, /tag_name: \$\{\{ inputs\.release_tag \|\| github\.ref_name \}\}/);
+  assert.match(workflow, /tag_name: \$\{\{ needs\.prepare\.outputs\.tag \}\}/);
   assert.match(workflow, /files: dist\/\*\.tar\.gz/);
   assert.match(workflow, /fail_on_unmatched_files: true/);
   assert.match(workflow, /contents: write/);
@@ -22,6 +22,16 @@ test("binary workflow publishes platform archives to the selected release tag", 
   assert.match(workflow, /BUNDLE_DIR=.*Memo-\*/);
   assert.match(workflow, /dist\/memo-desktop-\$\{BUNDLE_NAME#Memo-\}\.tar\.gz/);
   assert.match(workflow, /Release tag contains unsupported characters/);
+});
+
+test("binary workflow creates releases automatically from the main branch version", () => {
+  assert.match(workflow, /push:[\s\S]*branches:\s*[\s\S]*- main/);
+  assert.match(workflow, /version="\$\(node -p "require\('\.\/package\.json'\)\.version"\)"/);
+  assert.match(workflow, /tag="v\$\{version\}"/);
+  assert.match(workflow, /gh release view "\$\{tag\}"/);
+  assert.match(workflow, /should_build=false/);
+  assert.match(workflow, /if: needs\.prepare\.outputs\.should_build == 'true'/);
+  assert.match(workflow, /needs: \[prepare, build\]/);
 });
 
 test("repository keeps source bootstrap installers", () => {

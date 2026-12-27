@@ -214,7 +214,7 @@ export class GeminiLiveConnection {
 
     const setupMessage = {
       setup: {
-        model: `models/${this.config.model || "gemini-3.8-live"}`,
+        model: `models/${this.config.model || "gemini-live-1"}`,
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
@@ -223,6 +223,12 @@ export class GeminiLiveConnection {
                 voiceName: this.config.voice || "Aoede",
               },
             },
+          },
+        },
+        realtimeInputConfig: {
+          automaticActivityDetection: {
+            prefixPaddingMs: 100,
+            silenceDurationMs: 500,
           },
         },
         systemInstruction: {
@@ -274,7 +280,8 @@ export class GeminiLiveConnection {
       compressor.attack.value = 0.003;
       compressor.release.value = 0.25;
 
-      const processor = inputContext.createScriptProcessor(1024, 1, 1);
+      // 32 ms chunks at 16 kHz keep input streaming close to real time.
+      const processor = inputContext.createScriptProcessor(512, 1, 1);
       this.processor = processor;
       const sink = inputContext.createGain();
       sink.gain.value = 0;

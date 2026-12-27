@@ -17,7 +17,7 @@ GEMINI_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 )
-DEFAULT_LIVE_MODEL = "gemini-3.8-live"
+DEFAULT_LIVE_MODEL = "gemini-live-1"
 
 
 def _api_key() -> str:

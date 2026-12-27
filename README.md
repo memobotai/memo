@@ -45,6 +45,14 @@ menu or `~/Applications` on macOS.
 When the latest GitHub Release changes, `memo desktop` downloads the new
 compiled desktop app into `~/.memo/bin`.
 
+## Releases
+
+GitHub Actions creates a release automatically after a push to `main` when the
+version in `package.json` has no release yet. The workflow builds the desktop
+packages for Linux, Windows and macOS and attaches them to the new
+`v<version>` release. Installers download the desktop app from the latest
+release. Bump the version, then push to `main` to publish a new release.
+
 ## Updates
 
 Memo desktop checks the official `main` branch after launch and every four hours. When

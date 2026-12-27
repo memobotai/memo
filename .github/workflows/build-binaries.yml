@@ -2,21 +2,71 @@ name: Build Binaries
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag to build and publish
+        description: Release tag to build and publish
         required: true
         type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: build-binaries-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      should_build: ${{ steps.release.outputs.should_build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+      - name: Choose release tag
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag || '' }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          if [ -n "${INPUT_RELEASE_TAG}" ]; then
+            tag="${INPUT_RELEASE_TAG}"
+            should_build=true
+          elif [ "${REF_TYPE}" = "tag" ]; then
+            tag="${REF_NAME}"
+            should_build=true
+          else
+            version="$(node -p "require('./package.json').version")"
+            tag="v${version}"
+            if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              echo "Release ${tag} already exists. Skipping build."
+              should_build=false
+            else
+              should_build=true
+            fi
+          fi
+          if [[ ! "${tag}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::Release tag contains unsupported characters."
+            exit 1
+          fi
+          echo "tag=${tag}" >> "${GITHUB_OUTPUT}"
+          echo "should_build=${should_build}" >> "${GITHUB_OUTPUT}"
+
   build:
     name: Build ${{ matrix.os }}
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +122,7 @@ jobs:
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
-          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
             echo "::error::Release tag contains unsupported characters."
@@ -107,13 +157,13 @@ jobs:
       - name: Upload binaries
         uses: actions/upload-artifact@v4
         with:
-          name: memo-${{ matrix.platform }}-${{ inputs.release_tag || github.ref_name }}
+          name: memo-${{ matrix.platform }}-${{ needs.prepare.outputs.tag }}
           path: dist/*.tar.gz
 
   publish-release:
     name: Attach binaries to release
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/') || inputs.release_tag != ''
+    needs: [prepare, build]
+    if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Download platform binaries
@@ -125,7 +175,7 @@ jobs:
       - name: Publish binaries
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
           files: dist/*.tar.gz
           fail_on_unmatched_files: true
         env:
