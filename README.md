@@ -22,6 +22,13 @@ Download `scripts/install.ps1` from the GitHub repository's `main` branch, then 
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
+Or get it online and run it:
+
+```powershell
+Invoke-WebRequest https://raw.githubusercontent.com/memobotai/memo/main/install.ps1 -OutFile install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
 Open a new terminal after installation and run `memo`, or launch Memo from the
 Windows Start menu. The Start menu shortcut opens the installed desktop app.
 Closing its window keeps Memo running in the system tray; use the tray menu to
@@ -35,6 +42,12 @@ Download `scripts/install.sh` from the GitHub repository's `main` branch, then r
 
 ```sh
 sh install.sh
+```
+
+Or get it online and run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/memobotai/memo/main/install.sh | sh
 ```
 
 The launcher is written to `~/.memo/bin/memo` and added to the shell PATH. The
@@ -53,8 +66,10 @@ desktop packages for Linux, Windows and macOS and attaches them to the new
 `v<version>` release. If a release exists but is missing platform archives in
 the expected format, the workflow builds them and attaches them. Linux
 downloads are `.tar.gz` files; Windows and macOS downloads are `.zip` files.
-Installers download the desktop app from the latest release. Bump the version,
-then push to `main` to publish a new release.
+Installers download the desktop app from the latest release. The installer app
+also downloads the install script from the `main` branch when it starts, and
+uses its bundled copy when it is offline. Bump the version, then push to `main`
+to publish a new release.
 
 ## Updates
 

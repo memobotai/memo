@@ -71,6 +71,16 @@ test("installer app bundles install scripts at the resource root", () => {
   });
 });
 
+test("installer app fetches the install script online with a bundled fallback", () => {
+  const installer = readFileSync("apps/installer/src-tauri/src/lib.rs", "utf8");
+  assert.match(
+    installer,
+    /https:\/\/raw\.githubusercontent\.com\/memobotai\/memo\/main/,
+  );
+  assert.match(installer, /download_install_script/);
+  assert.match(installer, /_up_/);
+});
+
 test("installers clone Memo into the managed app directory", () => {
   assert.match(windows, /\.memo/);
   assert.match(windows, /git clone/);

@@ -41,15 +41,74 @@ fn command_path(cmd: &str) -> Option<String> {
         })
 }
 
-fn find_install_script(app: &AppHandle) -> Option<PathBuf> {
-    let name = if cfg!(windows) {
+const INSTALL_SCRIPT_BASE_URL: &str = "https://raw.githubusercontent.com/memobotai/memo/main";
+
+fn install_script_name() -> &'static str {
+    if cfg!(windows) {
         "install.ps1"
     } else {
         "install.sh"
+    }
+}
+
+fn download_install_script() -> Option<PathBuf> {
+    let name = install_script_name();
+    let url = format!("{INSTALL_SCRIPT_BASE_URL}/{name}");
+    let target = std::env::temp_dir().join(format!("memo-{}", name));
+    let _ = std::fs::remove_file(&target);
+    let status = if cfg!(windows) {
+        let escaped_target = target.display().to_string().replace('\'', "''");
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &format!(
+                    "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile '{escaped_target}'"
+                ),
+            ])
+            .status()
+    } else {
+        Command::new("curl")
+            .args(["-fsSL", "--max-time", "30", &url, "-o"])
+            .arg(&target)
+            .status()
     };
+    match status {
+        Ok(s) if s.success() => {
+            if std::fs::metadata(&target)
+                .map(|m| m.len() > 0)
+                .unwrap_or(false)
+            {
+                Some(target)
+            } else {
+                let _ = std::fs::remove_file(&target);
+                None
+            }
+        }
+        _ => {
+            let _ = std::fs::remove_file(&target);
+            None
+        }
+    }
+}
+
+fn find_install_script(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(path) = download_install_script() {
+        return Some(path);
+    }
+    let name = install_script_name();
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Ok(dir) = app.path().resource_dir() {
         candidates.push(dir.join(name));
+        // Older bundles stored the script under _up_ folders.
+        candidates.push(
+            dir.join("_up_")
+                .join("_up_")
+                .join("_up_")
+                .join(name),
+        );
     }
     // Dev fallback: repo root relative to this crate.
     candidates.push(
