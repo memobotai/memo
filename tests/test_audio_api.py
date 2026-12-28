@@ -143,3 +143,73 @@ class AudioApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "audio/wav")
         self.assertEqual(response.content, b"RIFFfake-wav")
+
+    def test_speech_streams_local_audio_chunks(self) -> None:
+        header = b"RIFF" + b"\0" * 40
+
+        class FakeStreamingLocalTTS:
+            received = ""
+
+            def __init__(self, *, voice: str = "alba") -> None:
+                self.voice = voice
+
+            def stream(self, text: str):
+                self.received = text
+                yield header
+                yield b"pcm-one"
+                yield b"pcm-two"
+
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("VERCEL_GATEWAY_API_KEY", None)
+            with mock.patch(
+                "utils.gateway.api.LocalPocketTTS", FakeStreamingLocalTTS
+            ):
+                client = TestClient(
+                    create_app(GatewaySettings()),
+                    headers=AUTH_HEADERS,
+                )
+                response = client.post(
+                    "/v1/audio/speech",
+                    json={
+                        "model": "pocket-tts",
+                        "voice": "alba",
+                        "input": "Speak this response",
+                    },
+                )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["content-type"], "audio/wav")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.headers["x-accel-buffering"], "no")
+        self.assertEqual(
+            response.content,
+            header + b"pcm-one" + b"pcm-two",
+        )
+
+    def test_speech_stream_failure_returns_502(self) -> None:
+        class FailingStreamLocalTTS:
+            def __init__(self, *, voice: str = "alba") -> None:
+                self.voice = voice
+
+            def stream(self, text: str):
+                raise RuntimeError("model failed")
+                yield b""  # pragma: no cover
+
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("VERCEL_GATEWAY_API_KEY", None)
+            with mock.patch(
+                "utils.gateway.api.LocalPocketTTS", FailingStreamLocalTTS
+            ):
+                client = TestClient(
+                    create_app(GatewaySettings()),
+                    headers=AUTH_HEADERS,
+                )
+                response = client.post(
+                    "/v1/audio/speech",
+                    json={
+                        "model": "pocket-tts",
+                        "voice": "alba",
+                        "input": "Speak this response",
+                    },
+                )
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("model failed", response.json()["detail"])

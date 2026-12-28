@@ -3,10 +3,17 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import httpx
+import utils.provider_transport as provider_transport
 from utils.gateway.sdk import ModelSDK
 
 
 class DirectCodexStreamingTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        provider_transport._shared_client = None
+
+    async def asyncTearDown(self):
+        await provider_transport.close_http_client()
+
     async def test_codex_native_stream_normalizes_input_tools_and_instructions(self):
         requests = []
 
@@ -59,7 +66,7 @@ class DirectCodexStreamingTests(IsolatedAsyncioTestCase):
         self.assertEqual(body["tools"][0]["name"], "SEARCH")
         self.assertEqual(request.headers["chatgpt-account-id"], "account")
         self.assertEqual(result["output_text"], "Hello")
-        self.assertTrue(client.is_closed)
+        self.assertFalse(client.is_closed)
 
     async def test_subscription_http_401_refreshes_once(self):
         tokens = []
@@ -112,4 +119,4 @@ class DirectCodexStreamingTests(IsolatedAsyncioTestCase):
                 await (
                     await ModelSDK("chatgpt/test").responses({"input": "hi"})
                 ).completed_response()
-        self.assertTrue(client.is_closed)
+        self.assertFalse(client.is_closed)

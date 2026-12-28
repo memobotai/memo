@@ -13,6 +13,28 @@ import httpx
 
 from utils.codex_auth import CodexAuth
 
+# One client keeps provider connections alive between requests.
+_shared_client: httpx.AsyncClient | None = None
+
+
+def get_http_client() -> httpx.AsyncClient:
+    """Return the shared HTTP client used by all provider requests."""
+
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        _shared_client = httpx.AsyncClient(timeout=httpx.Timeout(90, connect=30))
+    return _shared_client
+
+
+async def close_http_client() -> None:
+    """Close the shared HTTP client when the gateway shuts down."""
+
+    global _shared_client
+    client = _shared_client
+    _shared_client = None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
 # Each provider has its own credential; never forward another provider's key.
 PROVIDERS = {
     "anthropic": ("https://api.anthropic.com/v1", "ANTHROPIC_API_KEY"),
@@ -153,48 +175,47 @@ class ProviderTransport:
             }
         else:
             body.update(model=self.model, stream=stream)
-        client = httpx.AsyncClient(timeout=httpx.Timeout(90, connect=30))
-        try:
+        client = get_http_client()
+        response = await client.send(
+            client.build_request("POST", url, json=body, headers=headers),
+            stream=stream,
+        )
+        if response.status_code == 401 and self.provider == "chatgpt":
+            await response.aclose()
+            headers = await asyncio.to_thread(
+                CodexAuth().credentials,
+                force_refresh=True,
+                previous_token=headers["Authorization"][7:],
+            )
             response = await client.send(
                 client.build_request("POST", url, json=body, headers=headers),
                 stream=stream,
             )
-            if response.status_code == 401 and self.provider == "chatgpt":
-                await response.aclose()
-                headers = await asyncio.to_thread(
-                    CodexAuth().credentials,
-                    force_refresh=True,
-                    previous_token=headers["Authorization"][7:],
-                )
-                response = await client.send(
-                    client.build_request("POST", url, json=body, headers=headers),
-                    stream=stream,
-                )
-            if response.is_error:
-                await response.aread()
-                raise RuntimeError(
-                    f"{self.provider} request failed (HTTP {response.status_code}). Check the provider login, model and API URL."
-                )
-            if not stream:
+        if response.is_error:
+            await response.aread()
+            status_code = response.status_code
+            await response.aclose()
+            raise RuntimeError(
+                f"{self.provider} request failed (HTTP {status_code}). Check the provider login, model and API URL."
+            )
+        if not stream:
+            try:
                 result = response.json()
-                if self.provider == "anthropic":
-                    from utils.anthropic_transport import completion
-
-                    result = completion(result)
-                elif self.provider == "google":
-                    # Convert Google format to OpenAI-compatible
-                    if "candidates" in result and result["candidates"]:
-                        candidate = result["candidates"][0]
-                        if "content" in candidate and "parts" in candidate["content"]:
-                            parts = candidate["content"]["parts"]
-                            text = " ".join(p.get("text", "") for p in parts if "text" in p)
-                            result = {"choices": [{"message": {"content": text}}]}
+            finally:
                 await response.aclose()
-                await client.aclose()
-                return result
-        except BaseException:
-            await client.aclose()
-            raise
+            if self.provider == "anthropic":
+                from utils.anthropic_transport import completion
+
+                result = completion(result)
+            elif self.provider == "google":
+                # Convert Google format to OpenAI-compatible
+                if "candidates" in result and result["candidates"]:
+                    candidate = result["candidates"][0]
+                    if "content" in candidate and "parts" in candidate["content"]:
+                        parts = candidate["content"]["parts"]
+                        text = " ".join(p.get("text", "") for p in parts if "text" in p)
+                        result = {"choices": [{"message": {"content": text}}]}
+            return result
 
         async def events():
             try:
@@ -218,7 +239,6 @@ class ProviderTransport:
                     yield event
             finally:
                 await response.aclose()
-                await client.aclose()
 
         return events()
 

@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool
 
 from utils.codex_auth import CodexAuth
-from utils.provider_transport import PROVIDERS
+from utils.provider_transport import PROVIDERS, close_http_client
 from utils.bots import (
     agent_bot,
     bot_prompt,
@@ -67,6 +67,13 @@ from .settings import GatewaySettings
 # Model ids already qualified for a direct provider (`openrouter/...`,
 # `chatgpt/...`) bypass CLI-backend prefixing.
 _MODEL_PROVIDER_PREFIXES = set(PROVIDERS) | {"chatgpt"}
+
+
+def _next_speech_chunk(iterator: Any) -> tuple[bool, bytes]:
+    try:
+        return True, next(iterator)
+    except StopIteration:
+        return False, b""
 
 
 def _synthesize_speech(tool: Any, text: str) -> bytes:
@@ -422,6 +429,7 @@ def create_app(
                 warmup_task.cancel()
             cancel_speech_release()
             await release_owned_speech_models()
+            await close_http_client()
             approvals.cancel_all()
             access_logger.removeFilter(quiet_health_logs)
 
@@ -1278,6 +1286,49 @@ def create_app(
                 status_code=502,
                 detail=f"Speech synthesis failed: {exc}",
             ) from exc
+
+        stream_speech = getattr(text_to_speech, "stream", None)
+        if callable(stream_speech):
+            stream = stream_speech(text)
+            try:
+                has_chunk, first_chunk = await run_in_threadpool(
+                    _next_speech_chunk, stream
+                )
+            except Exception as exc:
+                await run_in_threadpool(stream.close)
+                schedule_speech_release()
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Speech synthesis failed: {exc}",
+                ) from exc
+            if not has_chunk:
+                await run_in_threadpool(stream.close)
+                schedule_speech_release()
+                raise HTTPException(
+                    status_code=502,
+                    detail="Speech synthesis returned no audio.",
+                )
+
+            async def stream_audio() -> AsyncIterator[bytes]:
+                try:
+                    yield first_chunk
+                    async for chunk in iterate_in_threadpool(stream):
+                        yield chunk
+                finally:
+                    try:
+                        await run_in_threadpool(stream.close)
+                    except Exception:
+                        pass
+                    schedule_speech_release()
+
+            return StreamingResponse(
+                stream_audio(),
+                media_type="audio/wav",
+                headers={
+                    "Cache-Control": "no-store",
+                    "X-Accel-Buffering": "no",
+                },
+            )
 
         try:
             audio_data = await run_in_threadpool(

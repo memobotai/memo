@@ -6,7 +6,9 @@ import argparse
 import gc
 import logging
 import os
+import queue
 import re
+import struct
 import sys
 import tempfile
 import threading
@@ -30,6 +32,31 @@ def _sentence_fragments(text: str) -> list[str]:
         if fragment.strip()
     ]
     return fragments or [text]
+
+
+def _wav_stream_header(channels: int, sample_rate: int) -> bytes:
+    """Build a 16-bit PCM WAV header with unknown stream lengths."""
+
+    channels = max(1, int(channels or 1))
+    sample_rate = max(1, int(sample_rate or 24_000))
+    block_align = channels * 2
+    byte_rate = sample_rate * block_align
+    unknown_size = 0xFFFFFFFF
+    return (
+        struct.pack("<4sI4s", b"RIFF", unknown_size, b"WAVE")
+        + struct.pack(
+            "<4sIHHIIHH",
+            b"fmt ",
+            16,
+            1,
+            channels,
+            sample_rate,
+            byte_rate,
+            block_align,
+            16,
+        )
+        + struct.pack("<4sI", b"data", unknown_size)
+    )
 
 
 class TTS:
@@ -59,6 +86,7 @@ class TTS:
         self._engine = engine
         self._stream_factory = stream_factory
         self._audio_stream: Any | None = None
+        self._synthesis_stream: Any | None = None
         self._active_device: str | None = None
         self._lock = threading.Lock()
 
@@ -102,31 +130,54 @@ class TTS:
             ),
         )
 
+    def _ensure_engine(self) -> Any:
+        if self._engine is None:
+            device = self._runtime_device()
+            try:
+                self._engine = self._build_engine(device)
+                self._active_device = device
+            except Exception:
+                if device != "cuda":
+                    raise
+                logger.warning(
+                    "PocketTTS CUDA initialization failed; using CPU.",
+                    exc_info=True,
+                )
+                self._engine = self._build_engine("cpu")
+                self._active_device = "cpu"
+        return self._engine
+
+    def _ensure_stream_factory(self) -> Callable[..., Any]:
+        if self._stream_factory is None:
+            from RealtimeTTS import TextToAudioStream
+
+            self._stream_factory = TextToAudioStream
+        return self._stream_factory
+
     def _stream_player(self):
         if self._audio_stream is None:
-            if self._engine is None:
-                device = self._runtime_device()
-                try:
-                    self._engine = self._build_engine(device)
-                    self._active_device = device
-                except Exception:
-                    if device != "cuda":
-                        raise
-                    logger.warning(
-                        "PocketTTS CUDA initialization failed; using CPU.",
-                        exc_info=True,
-                    )
-                    self._engine = self._build_engine("cpu")
-                    self._active_device = "cpu"
-            if self._stream_factory is None:
-                from RealtimeTTS import TextToAudioStream
-
-                self._stream_factory = TextToAudioStream
-            self._audio_stream = self._stream_factory(
-                self._engine,
+            self._audio_stream = self._ensure_stream_factory()(
+                self._ensure_engine(),
                 muted=self.muted,
             )
         return self._audio_stream
+
+    def _synthesis_player(self) -> Any:
+        """Return a muted stream for chunk generation without playback."""
+
+        if self._synthesis_stream is None:
+            self._synthesis_stream = self._ensure_stream_factory()(
+                self._ensure_engine(),
+                muted=True,
+            )
+        return self._synthesis_stream
+
+    def _all_streams(self) -> tuple[Any, ...]:
+        return tuple(
+            stream
+            for stream in (self._audio_stream, self._synthesis_stream)
+            if stream is not None
+        )
 
     def prepare(self) -> dict[str, Any]:
         """Load PocketTTS and its playback stream before the first utterance."""
@@ -162,29 +213,26 @@ class TTS:
     def stop(self) -> None:
         """Stop current synthesis and playback immediately."""
 
-        stream = self._audio_stream
-        if stream is not None:
+        for stream in self._all_streams():
             stream.stop()
 
     def request_stop(self) -> None:
         """Signal playback to stop without joining worker threads."""
 
-        stream = self._audio_stream
         engine = self._engine
         stop_engine = getattr(engine, "stop", None)
         if callable(stop_engine):
             stop_engine()
-        if stream is None:
-            return
-        for event in getattr(stream, "abort_events", ()):
-            event.set()
-        player = getattr(stream, "player", None)
-        stop_player = getattr(player, "stop", None)
-        if callable(stop_player):
-            try:
-                stop_player(immediate=True)
-            except TypeError:
-                stop_player()
+        for stream in self._all_streams():
+            for event in getattr(stream, "abort_events", ()):
+                event.set()
+            player = getattr(stream, "player", None)
+            stop_player = getattr(player, "stop", None)
+            if callable(stop_player):
+                try:
+                    stop_player(immediate=True)
+                except TypeError:
+                    stop_player()
 
     def synthesize(
         self,
@@ -203,7 +251,7 @@ class TTS:
         path.parent.mkdir(parents=True, exist_ok=True)
 
         with self._lock:
-            stream = self._stream_player()
+            stream = self._synthesis_player()
             stream.feed(text)
             stream.play(
                 output_wavfile=str(path),
@@ -220,15 +268,61 @@ class TTS:
             path.unlink(missing_ok=True)
 
     def stream(self, text: str, chunk_size: int = 64 * 1024) -> Iterator[bytes]:
-        """Yield a generated WAV file in transport-sized chunks."""
+        """Yield a WAV header and audio chunks as the audio is generated."""
 
-        path = self.synthesize(text)
-        try:
-            with path.open("rb") as audio:
-                while chunk := audio.read(chunk_size):
-                    yield chunk
-        finally:
-            path.unlink(missing_ok=True)
+        del chunk_size  # Chunks are yielded as soon as they arrive.
+        text = self._validated_text(text)
+        with self._lock:
+            stream = self._synthesis_player()
+            engine = getattr(stream, "engine", None) or self._engine
+            get_stream_info = getattr(engine, "get_stream_info", None)
+            channels, sample_rate = 1, 24_000
+            if callable(get_stream_info):
+                try:
+                    _format, channels, sample_rate = get_stream_info()
+                except Exception:
+                    pass
+            yield _wav_stream_header(channels, sample_rate)
+
+            messages: queue.Queue[tuple[str, Any]] = queue.Queue()
+
+            def on_audio_chunk(chunk: bytes) -> None:
+                if chunk:
+                    messages.put(("chunk", bytes(chunk)))
+
+            def produce() -> None:
+                try:
+                    stream.feed(text)
+                    stream.play(
+                        muted=True,
+                        on_audio_chunk=on_audio_chunk,
+                        **self._play_options(),
+                    )
+                except BaseException as exc:
+                    messages.put(("error", exc))
+                finally:
+                    messages.put(("done", None))
+
+            worker = threading.Thread(target=produce, daemon=True)
+            worker.start()
+            finished = False
+            try:
+                while True:
+                    kind, payload = messages.get()
+                    if kind == "chunk":
+                        yield payload
+                    elif kind == "error":
+                        raise payload
+                    else:
+                        finished = True
+                        break
+            finally:
+                if worker.is_alive():
+                    if finished:
+                        worker.join(timeout=5)
+                    else:
+                        self.request_stop()
+                        worker.join(timeout=2)
 
     def play(self, audio_path: str | Path) -> None:
         """Play an existing WAV file through the default output device."""
@@ -253,6 +347,7 @@ class TTS:
             if callable(close):
                 close()
         self._audio_stream = None
+        self._synthesis_stream = None
         self._engine = None
         gc.collect()
         torch = sys.modules.get("torch")

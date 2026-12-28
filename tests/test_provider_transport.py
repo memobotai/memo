@@ -4,10 +4,42 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import httpx
+import utils.provider_transport as provider_transport
 from utils.gateway.sdk import ModelSDK
 
 
 class ProviderTransportTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        provider_transport._shared_client = None
+
+    async def asyncTearDown(self):
+        await provider_transport.close_http_client()
+
+    async def test_requests_reuse_one_shared_http_client(self):
+        requests = []
+
+        def handle(request):
+            requests.append(request)
+            return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+        created = []
+        real_async_client = httpx.AsyncClient
+
+        def factory(*args, **kwargs):
+            client = real_async_client(transport=httpx.MockTransport(handle))
+            created.append(client)
+            return client
+
+        with patch("utils.provider_transport.httpx.AsyncClient", side_effect=factory):
+            sdk = ModelSDK("ollama/local")
+            await sdk.completion({"messages": [{"role": "user", "content": "one"}]})
+            await sdk.completion({"messages": [{"role": "user", "content": "two"}]})
+
+        self.assertEqual(len(created), 1)
+        self.assertEqual(len(requests), 2)
+        self.assertFalse(created[0].is_closed)
+        self.assertIs(provider_transport.get_http_client(), created[0])
+
     async def test_anthropic_uses_native_messages_and_streams_tool_calls(self):
         requests = []
         events = [
@@ -66,7 +98,8 @@ class ProviderTransportTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["output"][0]["call_id"], "call1")
         self.assertEqual(json.loads(result["output"][0]["arguments"]), {"q": "hello"})
         self.assertEqual(result["usage"]["total_tokens"], 8)
-        self.assertTrue(client.is_closed)
+        self.assertFalse(client.is_closed)
+        self.assertIs(provider_transport.get_http_client(), client)
 
     async def test_lmstudio_sends_images_and_tool_results_without_api_key(self):
         requests = []
@@ -132,4 +165,5 @@ class ProviderTransportTests(IsolatedAsyncioTestCase):
                 await (
                     await ModelSDK("ollama/local").responses({"input": "hello"})
                 ).completed_response()
-        self.assertTrue(client.is_closed)
+        self.assertFalse(client.is_closed)
+        self.assertIs(provider_transport.get_http_client(), client)

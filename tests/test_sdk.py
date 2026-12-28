@@ -3,11 +3,18 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import httpx
+import utils.provider_transport as provider_transport
 
 from utils.gateway.sdk import ModelSDK, SDKResponseStream
 
 
 class ModelSDKTests(IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        provider_transport._shared_client = None
+
+    async def asyncTearDown(self):
+        await provider_transport.close_http_client()
+
     async def test_streaming_chat_reassembles_multiple_tool_call_chunks_and_usage(self):
         chunks = [
             {
@@ -64,7 +71,7 @@ class ModelSDKTests(IsolatedAsyncioTestCase):
         self.assertEqual(result["output"][0]["name"], "SEARCH")
         self.assertEqual(json.loads(result["output"][0]["arguments"]), {"q": "hi"})
         self.assertEqual(result["usage"]["total_tokens"], 8)
-        self.assertTrue(client.is_closed)
+        self.assertFalse(client.is_closed)
 
     async def test_recovers_function_call_from_output_item_event(self):
         call = {

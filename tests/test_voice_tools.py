@@ -200,6 +200,37 @@ class VoiceToolTests(unittest.TestCase):
 
         self.assertTrue(stream.was_stopped)
 
+    def test_tts_streams_wav_header_and_chunks_as_they_arrive(self):
+        release = threading.Event()
+
+        class StreamingFakeStream(FakeTextToAudioStream):
+            engine = SimpleNamespace(get_stream_info=lambda: (8, 1, 24_000))
+
+            def play(self, **kwargs) -> None:
+                self.plays.append(kwargs)
+                callback = kwargs["on_audio_chunk"]
+                callback(b"pcm-one")
+                release.wait(timeout=2)
+                callback(b"pcm-two")
+
+        stream = StreamingFakeStream()
+        tts = TTS(
+            engine=object(),
+            stream_factory=lambda _engine, **_kwargs: stream,
+        )
+
+        chunks = tts.stream("Hello")
+        header = next(chunks)
+        self.assertEqual(len(header), 44)
+        self.assertEqual(header[:4], b"RIFF")
+        self.assertEqual(header[8:12], b"WAVE")
+        self.assertEqual(header[36:40], b"data")
+        self.assertEqual(next(chunks), b"pcm-one")
+        release.set()
+        self.assertEqual(list(chunks), [b"pcm-two"])
+        self.assertTrue(stream.plays[0]["muted"])
+        self.assertIn("on_audio_chunk", stream.plays[0])
+
     def test_tts_rejects_empty_text(self):
         tts = TTS(engine=object(), stream_factory=FakeTextToAudioStream)
         with self.assertRaisesRegex(ValueError, "cannot be empty"):
