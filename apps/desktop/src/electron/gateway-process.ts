@@ -23,6 +23,13 @@ import {
   getComposioUserId,
   getComputerSettings,
   getGeminiKey,
+  getPhotonAllowed,
+  getPhotonBotId,
+  getPhotonId,
+  getPhotonKey,
+  getTelegramAllowed,
+  getTelegramBotId,
+  getTelegramToken,
   getResourceMode,
   getWorkspacePath,
 } from "./settings-store";
@@ -330,6 +337,7 @@ async function startGateway() {
       MEMO_SANDBOX_ROOT:
         getWorkspacePath() || path.join(app.getPath("userData"), "workspace"),
       MEMO_COMPUTER_ENABLED: "1",
+      MEMO_BROWSER_AUTO_INSTALL: "1",
       ...(process.platform === "win32"
         ? {
             MEMO_WINDOWS_PROCESS_SANDBOX: "required",
@@ -360,6 +368,16 @@ async function startGateway() {
         getGeminiKey() ||
         process.env.GEMINI_API_KEY ||
         process.env.GOOGLE_API_KEY,
+      PHOTON_PROJECT_ID: getPhotonId() || process.env.PHOTON_PROJECT_ID,
+      PHOTON_API_KEY: getPhotonKey() || process.env.PHOTON_API_KEY,
+      MEMO_PHOTON_AGENT_ID:
+        getPhotonBotId() || process.env.MEMO_PHOTON_AGENT_ID,
+      MEMO_PHOTON_ALLOWED: JSON.stringify(getPhotonAllowed()),
+      TELEGRAM_BOT_TOKEN:
+        getTelegramToken() || process.env.TELEGRAM_BOT_TOKEN,
+      MEMO_TELEGRAM_AGENT_ID:
+        getTelegramBotId() || process.env.MEMO_TELEGRAM_AGENT_ID,
+      MEMO_TELEGRAM_ALLOWED: JSON.stringify(getTelegramAllowed()),
       ...(process.env.GEMINI_LIVE_MODEL
         ? { GEMINI_LIVE_MODEL: process.env.GEMINI_LIVE_MODEL }
         : {}),

@@ -142,10 +142,12 @@ class ComputerSandboxTool:
         self, root: str | Path | None = None, *, computer_target: str = "host"
     ) -> None:
         configured = root or os.environ.get("MEMO_SANDBOX_ROOT")
-        self.computer_target = computer_target
+        self.computer_target = (
+            "host" if computer_target == "auto" else computer_target
+        )
         self.root = Path(configured or DEFAULT_SANDBOX_ROOT).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        self.desktop = CuaDesktopController(computer_target)
+        self.desktop = CuaDesktopController(self.computer_target)
 
     @property
     def responses_definitions(self) -> list[dict[str, Any]]:
@@ -174,6 +176,10 @@ class ComputerSandboxTool:
             )
         if not permission_granted:
             raise PermissionError("Desktop control permission was not granted.")
+        if self.computer_target == "browser":
+            raise PermissionError(
+                "This agent is set to use the browser. Desktop control is off."
+            )
         if name == self.desktop.screen_name:
             return await self.desktop.capture()
         return await self.desktop.control(arguments)

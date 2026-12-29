@@ -1,1 +1,1 @@
-"""Browser Use integration for Memo."""
+"""agent-browser integration for Memo."""

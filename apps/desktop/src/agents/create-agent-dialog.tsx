@@ -13,7 +13,11 @@ import {
   type AgentPreset,
 } from "@/agents/agent-presets";
 import { AGENT_STYLES } from "@/agents/agent-personality";
-import { useAgents, type AgentProfile } from "@/agents/agent-provider";
+import {
+  useAgents,
+  type AgentProfile,
+  type ComputerTarget,
+} from "@/agents/agent-provider";
 import { CLI_OPTIONS, type CLIBackendId } from "@/agents/cli-options";
 import { RuntimeModelPicker } from "@/agents/model-sidebar";
 import {
@@ -79,9 +83,7 @@ export function CreateAgentDialog({
   const [cli, setCli] = useState<CLIBackendId>(setupCli);
   const [model, setModel] = useState(setupModel);
   const [composioEnabled, setComposioEnabled] = useState(false);
-  const [computerTarget, setComputerTarget] = useState<
-    "host" | "local_vm" | "vps"
-  >("host");
+  const [computerTarget, setComputerTarget] = useState<ComputerTarget>("host");
   const [composioToolkits, setComposioToolkits] = useState<string[]>([]);
   const [body, setBody] = useState<MascotBodyId>(DEFAULT_MASCOT_BODY);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -445,33 +447,29 @@ export function CreateAgentDialog({
               <fieldset className="grid gap-2">
                 <legend className="text-xs font-medium">Computer</legend>
                 <div className="grid grid-cols-3 gap-2">
-                  <Button
-                    type="button"
-                    variant={computerTarget === "host" ? "default" : "outline"}
-                    onClick={() => setComputerTarget("host")}
-                  >
-                    This computer
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={
-                      computerTarget === "local_vm" ? "default" : "outline"
-                    }
-                    onClick={() => setComputerTarget("local_vm")}
-                  >
-                    Local VM
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={computerTarget === "vps" ? "default" : "outline"}
-                    onClick={() => setComputerTarget("vps")}
-                  >
-                    VPS
-                  </Button>
+                  {(
+                    [
+                      ["auto", "Auto"],
+                      ["host", "This computer"],
+                      ["local_vm", "Local VM"],
+                      ["vps", "VPS"],
+                      ["browser", "Browser"],
+                    ] as const
+                  ).map(([target, label]) => (
+                    <Button
+                      key={target}
+                      type="button"
+                      variant={computerTarget === target ? "default" : "outline"}
+                      onClick={() => setComputerTarget(target)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Local VM runs on this machine. VPS uses the separate remote
-                  connection configured in Settings.
+                  Auto chooses where to run. Local VM runs on this machine. VPS
+                  uses the separate remote connection in Settings. Browser uses
+                  the web browser instead of desktop control.
                 </p>
               </fieldset>
               <p className="rounded-xl bg-muted/60 p-3 text-xs text-muted-foreground">

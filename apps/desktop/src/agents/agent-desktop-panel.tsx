@@ -9,15 +9,21 @@ import {
   CalendarClockIcon,
   CalendarPlusIcon,
   CloudIcon,
+  GlobeIcon,
   LoaderCircleIcon,
   MonitorIcon,
   MonitorUpIcon,
   PackageIcon,
   PlusIcon,
   RefreshCwIcon,
+  SparklesIcon,
   Trash2Icon,
 } from "lucide-react";
-import { useAgents, type AgentProfile } from "@/agents/agent-provider";
+import {
+  useAgents,
+  type AgentProfile,
+  type ComputerTarget,
+} from "@/agents/agent-provider";
 import { AgentAvatar } from "@/agents/agent-activity";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -107,11 +113,22 @@ function useAgentRoutines() {
   return { routines, persist };
 }
 
-const COMPUTER_OPTIONS = [
+const COMPUTER_OPTIONS: ReadonlyArray<{
+  id: ComputerTarget;
+  label: string;
+  description: string;
+  Icon: typeof MonitorIcon;
+}> = [
+  {
+    id: "auto",
+    label: "Auto",
+    description: "Choose automatically",
+    Icon: SparklesIcon,
+  },
   {
     id: "host",
-    label: "Desktop",
-    description: "This computer",
+    label: "This computer",
+    description: "Desktop",
     Icon: MonitorIcon,
   },
   {
@@ -126,7 +143,13 @@ const COMPUTER_OPTIONS = [
     description: "Remote desktop",
     Icon: CloudIcon,
   },
-] as const;
+  {
+    id: "browser",
+    label: "Browser",
+    description: "Web browser only",
+    Icon: GlobeIcon,
+  },
+];
 
 export function AgentComputerSection({
   agent,
@@ -158,15 +181,18 @@ export function AgentComputerSection({
     }
   }, [agent]);
 
+  const remotePreview =
+    agent.computerTarget === "local_vm" || agent.computerTarget === "vps";
+
   useEffect(() => {
-    if (agent.computerTarget !== "host") void refreshPreview();
+    if (remotePreview) void refreshPreview();
     else {
       setPreview("");
       setPreviewError("");
     }
-  }, [agent.computerTarget, refreshPreview]);
+  }, [remotePreview, refreshPreview]);
 
-  const chooseComputer = async (target: "host" | "local_vm" | "vps") => {
+  const chooseComputer = async (target: ComputerTarget) => {
     setSwitchingComputer(true);
     setComputerError("");
     try {
@@ -184,7 +210,7 @@ export function AgentComputerSection({
 
   return (
     <section className="grid gap-3">
-      <div className="grid grid-cols-3 gap-2" aria-label="Agent actions">
+      <div className="grid grid-cols-3 gap-2" aria-label="Computer target">
         {COMPUTER_OPTIONS.map(({ id, label, description, Icon }) => {
           const selected = agent.computerTarget === id;
           return (
@@ -244,11 +270,15 @@ export function AgentComputerSection({
                   ? "Local VM on this computer"
                   : agent.computerTarget === "vps"
                     ? "Remote VPS"
-                    : "This agent uses your computer"}
+                    : agent.computerTarget === "browser"
+                      ? "Browser only"
+                      : agent.computerTarget === "auto"
+                        ? "Chosen automatically"
+                        : "This agent uses your computer"}
               </p>
             </div>
           </div>
-          {agent.computerTarget !== "host" && (
+          {remotePreview && (
             <Button
               type="button"
               size="icon-sm"
@@ -277,9 +307,13 @@ export function AgentComputerSection({
               <MonitorUpIcon className="size-6" />
               <span>
                 {previewError ||
-                  (agent.computerTarget !== "host"
+                  (remotePreview
                     ? `Connect the ${agent.computerTarget === "vps" ? "VPS" : "Local VM"} to see a preview.`
-                    : "Host preview stays hidden until the agent requests access.")}
+                    : agent.computerTarget === "browser"
+                      ? "This agent uses the browser instead of desktop control."
+                      : agent.computerTarget === "auto"
+                        ? "Memo chooses where this agent runs."
+                        : "Host preview stays hidden until the agent requests access.")}
               </span>
             </div>
           )}

@@ -2,6 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -62,6 +63,14 @@ export function AgentGroupProvider({ children }: Readonly<{ children: ReactNode 
         group.id === activeGroupId &&
         group.memberIds.some((id) => validAgentIds.has(id)),
     ) ?? null;
+
+  useEffect(() => {
+    void window.desktopApi?.chatHistory
+      ?.setItem(STORAGE_KEY, JSON.stringify(groups))
+      .catch(() => {
+        /* The gateway group picker falls back to no groups. */
+      });
+  }, [groups]);
 
   const persist = useCallback((next: readonly AgentGroup[]) => {
     setGroups([...next]);

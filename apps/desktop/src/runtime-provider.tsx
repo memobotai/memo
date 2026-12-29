@@ -511,13 +511,6 @@ function ThreadMessageSync({
       if (cancelled || checking) return;
       const threadState = runtime.thread.getState();
       if (threadState.isLoading || threadState.isRunning) return;
-      const lastMessage = threadState.messages.at(-1);
-      if (
-        lastMessage?.role === "assistant" &&
-        lastMessage.status?.type === "running"
-      ) {
-        return;
-      }
       const remoteId = threadState.metadata?.remoteId;
       if (!remoteId) return;
       const key = `memo.${scope}messages:${remoteId}`;

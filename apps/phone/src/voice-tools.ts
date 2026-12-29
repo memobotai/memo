@@ -12,7 +12,7 @@ export type VoiceAgentConfig = {
   composioEnabled: boolean;
   composioUserId: string;
   composioToolkits: readonly string[];
-  computerTarget: "host" | "local_vm" | "vps";
+  computerTarget: "auto" | "host" | "local_vm" | "vps" | "browser";
   allowedTools: readonly string[];
   permissionMode: "full_access" | "approve_for_me" | "always_ask";
   thinkingMode: "off" | "low" | "medium" | "high";

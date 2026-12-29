@@ -105,10 +105,15 @@ function parseGatewayAgent(
         .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
         .map((item) => item.trim().toLowerCase())
     : [];
-  const computerTarget: ComputerTarget =
-    record.computerTarget === "local_vm" || record.computerTarget === "vps"
-      ? record.computerTarget
-      : "host";
+  const computerTarget: ComputerTarget = [
+    "auto",
+    "host",
+    "local_vm",
+    "vps",
+    "browser",
+  ].includes(record.computerTarget as string)
+    ? (record.computerTarget as ComputerTarget)
+    : "host";
   return {
     id,
     name,

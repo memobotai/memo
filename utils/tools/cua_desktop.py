@@ -129,7 +129,7 @@ class CuaDesktopController:
     responses_definitions: ClassVar = [SCREEN_TOOL_DEFINITION, CONTROL_TOOL_DEFINITION]
 
     def __init__(self, target: str = "host") -> None:
-        self._target = target
+        self._target = "host" if target == "auto" else target
         self._geometry: ScreenGeometry | None = None
         self._point = (0, 0)
         self._lock = anyio.Lock()

@@ -1,7 +1,12 @@
 export type PermissionMode = "full_access" | "approve_for_me" | "always_ask";
 export type ThinkingMode = "off" | "low" | "medium" | "high";
 export type BotTool = "browser" | "computer" | "integrations";
-export type ComputerTarget = "host" | "local_vm" | "vps";
+export type ComputerTarget =
+  | "auto"
+  | "host"
+  | "local_vm"
+  | "vps"
+  | "browser";
 
 export type PhoneBotSettings = Readonly<{
   command: string;

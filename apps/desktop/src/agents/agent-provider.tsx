@@ -34,7 +34,7 @@ export type AgentProfile = Readonly<{
   composioEnabled: boolean;
   composioUserId: string;
   composioToolkits: readonly string[];
-  computerTarget: "host" | "local_vm" | "vps";
+  computerTarget: ComputerTarget;
   color: string;
   body: MascotBodyId;
   avatarUrl?: string;
@@ -42,6 +42,21 @@ export type AgentProfile = Readonly<{
   builtIn?: boolean;
   isChiefOfStaff?: boolean;
 }>;
+
+export type ComputerTarget =
+  | "auto"
+  | "host"
+  | "local_vm"
+  | "vps"
+  | "browser";
+
+const COMPUTER_TARGETS: readonly ComputerTarget[] = [
+  "auto",
+  "host",
+  "local_vm",
+  "vps",
+  "browser",
+];
 
 type NewAgent = Readonly<Omit<AgentProfile, "id" | "builtIn">>;
 
@@ -59,7 +74,7 @@ type AgentContextValue = Readonly<{
   deleteAgent: (id: string) => Promise<void>;
   updateAgentComputer: (
     id: string,
-    computerTarget: "host" | "local_vm" | "vps",
+    computerTarget: ComputerTarget,
   ) => Promise<void>;
   updateAgentModel: (id: string, model: string) => Promise<void>;
   updateAgentRuntime: (
@@ -119,9 +134,7 @@ const isAgentProfile = (value: unknown): value is AgentProfile => {
     typeof record.composioEnabled === "boolean" &&
     typeof record.composioUserId === "string" &&
     Array.isArray(record.composioToolkits) &&
-    (["host", "local_vm", "vps"] as const).includes(
-      record.computerTarget as "host" | "local_vm" | "vps",
-    ) &&
+    COMPUTER_TARGETS.includes(record.computerTarget as ComputerTarget) &&
     typeof record.color === "string" &&
     typeof record.body === "string" &&
     typeof record.isChiefOfStaff === "boolean"
@@ -156,7 +169,7 @@ const migrateAgent = (value: unknown): AgentProfile | null => {
     computerTarget:
       record.computerTarget === "virtual"
         ? "local_vm"
-        : ["local_vm", "vps"].includes(String(record.computerTarget))
+        : COMPUTER_TARGETS.includes(record.computerTarget as ComputerTarget)
           ? record.computerTarget
           : "host",
     body: typeof record.body === "string" ? record.body : DEFAULT_MASCOT_BODY,
@@ -200,12 +213,12 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
   const [activeId, setActiveId] = useState(
     () => window.localStorage.getItem(ACTIVE_KEY) ?? DEFAULT_AGENT.id,
   );
-  const [builtInComputer, setBuiltInComputer] = useState<
-    "host" | "local_vm" | "vps"
-  >(() => {
+  const [builtInComputer, setBuiltInComputer] = useState<ComputerTarget>(() => {
     const saved = window.localStorage.getItem(BUILTIN_COMPUTER_KEY);
     if (saved === "virtual") return "local_vm";
-    return saved === "local_vm" || saved === "vps" ? saved : "host";
+    return COMPUTER_TARGETS.includes(saved as ComputerTarget)
+      ? (saved as ComputerTarget)
+      : "host";
   });
   const [builtInModel, setBuiltInModel] = useState(
     () => window.localStorage.getItem(BUILTIN_MODEL_KEY) ?? DEFAULT_AGENT.model,
@@ -438,7 +451,7 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
   );
 
   const updateAgentComputer = useCallback(
-    async (id: string, computerTarget: "host" | "local_vm" | "vps") => {
+    async (id: string, computerTarget: ComputerTarget) => {
       if (id === DEFAULT_AGENT.id) {
         setBuiltInComputer(computerTarget);
         window.localStorage.setItem(BUILTIN_COMPUTER_KEY, computerTarget);

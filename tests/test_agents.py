@@ -88,6 +88,9 @@ class AgentStoreTests(TestCase):
             self.assertEqual(AgentStore(path).list()[0]["computerTarget"], "local_vm")
             updated = reloaded.update(created["id"], {"computerTarget": "vps"})
             self.assertEqual(updated["computerTarget"], "vps")
+            for target in ("auto", "host", "browser"):
+                updated = reloaded.update(created["id"], {"computerTarget": target})
+                self.assertEqual(updated["computerTarget"], target)
             with self.assertRaises(ValueError):
                 reloaded.delete("memo")
 

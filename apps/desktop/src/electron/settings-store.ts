@@ -6,6 +6,13 @@ import path from "node:path";
 type DesktopSettings = {
   composioKey?: string;
   geminiKey?: string;
+  photonId?: string;
+  photonKey?: string;
+  photonBotId?: string;
+  photonAllowed?: string[];
+  telegramToken?: string;
+  telegramBotId?: string;
+  telegramAllowed?: string[];
   composioUserId?: string;
   cuaEndpoint?: string;
   cuaToken?: string;
@@ -114,6 +121,82 @@ export function getGeminiKey() {
 export function setGeminiKey(key: string) {
   const settings = readSettings();
   settings.geminiKey = encrypt(key);
+  writeSettings(settings);
+}
+
+export function getPhotonId() {
+  return decrypt(readSettings().photonId);
+}
+
+export function setPhotonId(key: string) {
+  const settings = readSettings();
+  settings.photonId = encrypt(key);
+  writeSettings(settings);
+}
+
+export function getPhotonKey() {
+  return decrypt(readSettings().photonKey);
+}
+
+export function setPhotonKey(key: string) {
+  const settings = readSettings();
+  settings.photonKey = encrypt(key);
+  writeSettings(settings);
+}
+
+export function getPhotonBotId() {
+  return readSettings().photonBotId ?? "";
+}
+
+export function setPhotonBotId(botId: string) {
+  const settings = readSettings();
+  settings.photonBotId = botId;
+  writeSettings(settings);
+}
+
+export function getPhotonAllowed() {
+  const entries = readSettings().photonAllowed;
+  return Array.isArray(entries)
+    ? entries.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+export function setPhotonAllowed(entries: string[]) {
+  const settings = readSettings();
+  settings.photonAllowed = entries;
+  writeSettings(settings);
+}
+
+export function getTelegramToken() {
+  return decrypt(readSettings().telegramToken);
+}
+
+export function setTelegramToken(token: string) {
+  const settings = readSettings();
+  settings.telegramToken = encrypt(token);
+  writeSettings(settings);
+}
+
+export function getTelegramBotId() {
+  return readSettings().telegramBotId ?? "";
+}
+
+export function setTelegramBotId(botId: string) {
+  const settings = readSettings();
+  settings.telegramBotId = botId;
+  writeSettings(settings);
+}
+
+export function getTelegramAllowed() {
+  const entries = readSettings().telegramAllowed;
+  return Array.isArray(entries)
+    ? entries.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+export function setTelegramAllowed(entries: string[]) {
+  const settings = readSettings();
+  settings.telegramAllowed = entries;
   writeSettings(settings);
 }
 

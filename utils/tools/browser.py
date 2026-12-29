@@ -1,4 +1,4 @@
-"""direct provider tool adapter for the isolated Browser Use agent."""
+"""Direct provider tool adapter for the agent-browser browser agent."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ _BROWSER_LITELLM_DEFINITION = {
 
 
 class BrowserUseTool:
-    """Execute Browser Use directly from Memo's main Python environment."""
+    """Execute the agent-browser browser agent from Memo's Python environment."""
 
     name = "browse_web"
 
@@ -65,4 +65,4 @@ class BrowserUseTool:
                     timeout=self.timeout_seconds,
                 )
             except TimeoutError:
-                raise RuntimeError("Browser Use timed out.") from None
+                raise RuntimeError("Browser task timed out.") from None

@@ -1,6 +1,6 @@
-import { app, ipcMain, shell, type IpcMainEvent } from "electron";
+import { app, BrowserWindow, ipcMain, shell, type IpcMainEvent } from "electron";
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, statSync, truncateSync } from "node:fs";
+import { appendFileSync, readFileSync, statSync, truncateSync } from "node:fs";
 import path from "node:path";
 import {
   ensureGatewayRunning,
@@ -14,6 +14,20 @@ import {
   getGeminiKey,
   setComposioKey,
   setGeminiKey,
+  getPhotonAllowed,
+  getPhotonBotId,
+  getPhotonId,
+  setPhotonAllowed,
+  setPhotonBotId,
+  setPhotonId,
+  getPhotonKey,
+  setPhotonKey,
+  getTelegramAllowed,
+  getTelegramBotId,
+  setTelegramAllowed,
+  setTelegramBotId,
+  getTelegramToken,
+  setTelegramToken,
 } from "./settings-store";
 import {
   startDesktopControlIndicator,
@@ -40,7 +54,12 @@ type ChatRequest = {
     composioEnabled: boolean;
     composioUserId: string;
     composioToolkits: readonly string[];
-    computerTarget: "host" | "local_vm" | "vps";
+    computerTarget:
+      | "auto"
+      | "host"
+      | "local_vm"
+      | "vps"
+      | "browser";
     allowedTools?: readonly string[];
     permissionMode: "full_access" | "approve_for_me" | "always_ask";
     thinkingMode?: "off" | "low" | "medium" | "high";
@@ -57,7 +76,7 @@ type AgentProfileRequest = {
   cli: string;
   model: string;
   color: string;
-  computerTarget: "host" | "local_vm" | "vps";
+  computerTarget: "auto" | "host" | "local_vm" | "vps" | "browser";
 };
 
 type OpenAIStreamChunk = {
@@ -92,6 +111,30 @@ type OpenAIStreamChunk = {
   };
 };
 
+function readPhotonBotFile() {
+  try {
+    const override = process.env.MEMO_PHOTON_AGENT_FILE;
+    const file =
+      override ||
+      path.join(app.getPath("home"), ".memo", "photon-agent-id.txt");
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
+function readTelegramBotFile() {
+  try {
+    const override = process.env.MEMO_TELEGRAM_AGENT_FILE;
+    const file =
+      override ||
+      path.join(app.getPath("home"), ".memo", "telegram-agent-id.txt");
+    return readFileSync(file, "utf8").trim();
+  } catch {
+    return "";
+  }
+}
+
 const controllers = new Map<string, AbortController>();
 const speechControllers = new Map<string, AbortController>();
 const permissionResponses = new Map<
@@ -102,6 +145,110 @@ const permissionResponses = new Map<
     timeout: ReturnType<typeof setTimeout>;
   }
 >();
+const photonPermissionIds = new Set<string>();
+let photonPermissionTimer: ReturnType<typeof setInterval> | undefined;
+const telegramPermissionIds = new Set<string>();
+let telegramPermissionTimer: ReturnType<typeof setInterval> | undefined;
+
+function broadcastPermissionEvent(channel: string, payload: unknown) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+async function pollPhotonPermissions() {
+  try {
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/photon/permissions`, {
+      headers: gatewayHeaders(),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return;
+    const payload = (await response.json()) as { data?: unknown };
+    const items = Array.isArray(payload.data) ? payload.data : [];
+    const pending = new Map<string, Record<string, unknown>>();
+    for (const item of items) {
+      if (
+        item &&
+        typeof item === "object" &&
+        "id" in item &&
+        typeof item.id === "string" &&
+        item.id
+      ) {
+        pending.set(item.id, item as Record<string, unknown>);
+      }
+    }
+    for (const id of [...photonPermissionIds]) {
+      if (!pending.has(id)) {
+        photonPermissionIds.delete(id);
+        broadcastPermissionEvent("permission:resolved", id);
+      }
+    }
+    for (const [id, permission] of pending) {
+      if (photonPermissionIds.has(id)) continue;
+      photonPermissionIds.add(id);
+      broadcastPermissionEvent("permission:request", {
+        id,
+        kind: "computer_control",
+        command:
+          typeof permission.command === "string" && permission.command
+            ? permission.command
+            : "Run this tool for the Photon conversation",
+        cwd: typeof permission.cwd === "string" ? permission.cwd : "",
+        osIsolated: permission.os_isolated === true,
+      });
+    }
+  } catch {
+    // Gateway offline; try again on the next poll.
+  }
+}
+
+async function pollTelegramPermissions() {
+  try {
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/telegram/permissions`, {
+      headers: gatewayHeaders(),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return;
+    const payload = (await response.json()) as { data?: unknown };
+    const items = Array.isArray(payload.data) ? payload.data : [];
+    const pending = new Map<string, Record<string, unknown>>();
+    for (const item of items) {
+      if (
+        item &&
+        typeof item === "object" &&
+        "id" in item &&
+        typeof item.id === "string" &&
+        item.id
+      ) {
+        pending.set(item.id, item as Record<string, unknown>);
+      }
+    }
+    for (const id of [...telegramPermissionIds]) {
+      if (!pending.has(id)) {
+        telegramPermissionIds.delete(id);
+        broadcastPermissionEvent("permission:resolved", id);
+      }
+    }
+    for (const [id, permission] of pending) {
+      if (telegramPermissionIds.has(id)) continue;
+      telegramPermissionIds.add(id);
+      broadcastPermissionEvent("permission:request", {
+        id,
+        kind: "computer_control",
+        command:
+          typeof permission.command === "string" && permission.command
+            ? permission.command
+            : "Run this tool for the Telegram conversation",
+        cwd: typeof permission.cwd === "string" ? permission.cwd : "",
+        osIsolated: permission.os_isolated === true,
+      });
+    }
+  } catch {
+    // Gateway offline; try again on the next poll.
+  }
+}
 
 type ChatStreamEvent =
   | { id: string; type: "delta"; content: string }
@@ -633,7 +780,9 @@ function isChatRequest(value: unknown): value is ChatRequest {
       typeof request.agent.id === "string") &&
     (request.agent.name === undefined ||
       typeof request.agent.name === "string") &&
-    ["host", "local_vm", "vps"].includes(request.agent.computerTarget) &&
+    ["auto", "host", "local_vm", "vps", "browser"].includes(
+      request.agent.computerTarget,
+    ) &&
     (request.agent.allowedTools === undefined ||
       (Array.isArray(request.agent.allowedTools) &&
         request.agent.allowedTools.every((tool) =>
@@ -665,6 +814,18 @@ function isChatRequest(value: unknown): value is ChatRequest {
 
 export function registerChatApi() {
   traceVoice("ipc.registered");
+  if (!photonPermissionTimer) {
+    photonPermissionTimer = setInterval(() => {
+      void pollPhotonPermissions();
+    }, 1_500);
+    (photonPermissionTimer as { unref?: () => void }).unref?.();
+  }
+  if (!telegramPermissionTimer) {
+    telegramPermissionTimer = setInterval(() => {
+      void pollTelegramPermissions();
+    }, 1_500);
+    (telegramPermissionTimer as { unref?: () => void }).unref?.();
+  }
   ipcMain.on("permission:respond", (event, response: unknown) => {
     if (
       !response ||
@@ -677,10 +838,32 @@ export function registerChatApi() {
       return;
     }
     const pending = permissionResponses.get(response.id);
-    if (!pending || pending.senderId !== event.sender.id) return;
-    clearTimeout(pending.timeout);
-    permissionResponses.delete(response.id);
-    pending.resolve(response.allowed);
+    if (pending && pending.senderId === event.sender.id) {
+      clearTimeout(pending.timeout);
+      permissionResponses.delete(response.id);
+      pending.resolve(response.allowed);
+      return;
+    }
+    if (
+      photonPermissionIds.delete(response.id) ||
+      telegramPermissionIds.delete(response.id)
+    ) {
+      void fetch(
+        `${GATEWAY_BASE_URL}/v1/permissions/${encodeURIComponent(response.id)}`,
+        {
+          method: "POST",
+          headers: gatewayHeaders({
+            "Content-Type": "application/json",
+            "X-Memo-Desktop": "1",
+            "X-Memo-Computer-Tools": "1",
+          }),
+          body: JSON.stringify({ allowed: response.allowed }),
+          signal: AbortSignal.timeout(10_000),
+        },
+      ).catch(() => {
+        // The messaging turn may have already ended.
+      });
+    }
   });
   ipcMain.on("speech:trace", (_event, stage: unknown) => {
     if (typeof stage === "string") traceVoice(`renderer.${stage}`);
@@ -1063,6 +1246,144 @@ export function registerChatApi() {
         process.env.GEMINI_API_KEY,
     ),
   }));
+  const applyPhotonConfig = async (includeAgent = false) => {
+    await ensureGatewayRunning();
+    const body: Record<string, unknown> = {
+      project_id: getPhotonId() || process.env.PHOTON_PROJECT_ID || "",
+      api_key: getPhotonKey() || process.env.PHOTON_API_KEY || "",
+      allowed: getPhotonAllowed(),
+    };
+    if (includeAgent) {
+      body.agent_id = getPhotonBotId() || "";
+    }
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/photon/config`, {
+      method: "POST",
+      headers: gatewayHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      const payload = await gatewayPayload(response);
+      throw new Error(gatewayError(payload, "Could not apply Photon settings."));
+    }
+  };
+  ipcMain.handle("photon:set-id", async (_event, projectId: unknown) => {
+    if (typeof projectId !== "string" || !projectId.trim())
+      throw new Error("Enter a Photon (beta) Project ID.");
+    setPhotonId(projectId.trim());
+    await restartManagedGateway();
+    await applyPhotonConfig().catch(() => {});
+    return { saved: true };
+  });
+  ipcMain.handle("photon:id-status", () => ({
+    hasKey: Boolean(getPhotonId() || process.env.PHOTON_PROJECT_ID),
+  }));
+  ipcMain.handle("photon:set-key", async (_event, key: unknown) => {
+    if (typeof key !== "string" || !key.trim())
+      throw new Error("Enter a Photon (beta) API key.");
+    setPhotonKey(key.trim());
+    await restartManagedGateway();
+    await applyPhotonConfig().catch(() => {});
+    return { saved: true };
+  });
+  ipcMain.handle("photon:key-status", () => ({
+    hasKey: Boolean(getPhotonKey() || process.env.PHOTON_API_KEY),
+  }));
+  ipcMain.handle("photon:bot-status", () => ({
+    botId:
+      readPhotonBotFile() ||
+      getPhotonBotId() ||
+      process.env.MEMO_PHOTON_AGENT_ID ||
+      "",
+  }));
+  ipcMain.handle("photon:set-bot", async (_event, botId: unknown) => {
+    if (typeof botId !== "string")
+      throw new Error("Pick a bot for Photon.");
+    setPhotonBotId(botId.trim());
+    await restartManagedGateway();
+    await applyPhotonConfig(true).catch(() => {});
+    return { saved: true };
+  });
+  ipcMain.handle("photon:allowed-status", () => ({
+    entries: getPhotonAllowed(),
+  }));
+  ipcMain.handle("photon:set-allowed", async (_event, entries: unknown) => {
+    if (
+      !Array.isArray(entries) ||
+      entries.some((entry) => typeof entry !== "string")
+    ) {
+      throw new Error("Enter allowed emails or phone numbers.");
+    }
+    setPhotonAllowed(
+      (entries as string[]).map((entry) => entry.trim()).filter(Boolean),
+    );
+    await restartManagedGateway();
+    await applyPhotonConfig().catch(() => {});
+    return { saved: true };
+  });
+  const applyTelegramConfig = async (includeAgent = false) => {
+    await ensureGatewayRunning();
+    const body: Record<string, unknown> = {
+      token: getTelegramToken() || process.env.TELEGRAM_BOT_TOKEN || "",
+      allowed: getTelegramAllowed(),
+    };
+    if (includeAgent) {
+      body.agent_id = getTelegramBotId() || "";
+    }
+    const response = await fetch(`${GATEWAY_BASE_URL}/v1/telegram/config`, {
+      method: "POST",
+      headers: gatewayHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      const payload = await gatewayPayload(response);
+      throw new Error(gatewayError(payload, "Could not apply Telegram settings."));
+    }
+  };
+  ipcMain.handle("telegram:token-status", () => ({
+    hasKey: Boolean(getTelegramToken() || process.env.TELEGRAM_BOT_TOKEN),
+  }));
+  ipcMain.handle("telegram:set-token", async (_event, token: unknown) => {
+    if (typeof token !== "string" || !token.trim())
+      throw new Error("Enter a Telegram bot token.");
+    setTelegramToken(token.trim());
+    await restartManagedGateway();
+    await applyTelegramConfig().catch(() => {});
+    return { saved: true };
+  });
+  ipcMain.handle("telegram:bot-status", () => ({
+    botId:
+      readTelegramBotFile() ||
+      getTelegramBotId() ||
+      process.env.MEMO_TELEGRAM_AGENT_ID ||
+      "",
+  }));
+  ipcMain.handle("telegram:set-bot", async (_event, botId: unknown) => {
+    if (typeof botId !== "string")
+      throw new Error("Pick a bot for Telegram.");
+    setTelegramBotId(botId.trim());
+    await restartManagedGateway();
+    await applyTelegramConfig(true).catch(() => {});
+    return { saved: true };
+  });
+  ipcMain.handle("telegram:allowed-status", () => ({
+    entries: getTelegramAllowed(),
+  }));
+  ipcMain.handle("telegram:set-allowed", async (_event, entries: unknown) => {
+    if (
+      !Array.isArray(entries) ||
+      entries.some((entry) => typeof entry !== "string")
+    ) {
+      throw new Error("Enter allowed Telegram user IDs or usernames.");
+    }
+    setTelegramAllowed(
+      (entries as string[]).map((entry) => entry.trim()).filter(Boolean),
+    );
+    await restartManagedGateway();
+    await applyTelegramConfig().catch(() => {});
+    return { saved: true };
+  });
   ipcMain.handle("gemini:set-key", async (_event, key: unknown) => {
     if (typeof key !== "string" || !key.trim())
       throw new Error("Enter a Gemini API key.");

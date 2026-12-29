@@ -22,23 +22,43 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.concurrency import iterate_in_threadpool
 
 from utils.codex_auth import CodexAuth
+from utils.messages.photon import (
+    PhotonError,
+    PhotonEventStream,
+    incoming_text,
+    normalize_allowlist,
+    sender_is_allowed,
+)
+from utils.messages.photon_sync import PhotonChatSync, load_agent_groups
+from utils.messages.telegram import (
+    TelegramError,
+    TelegramEventStream,
+    incoming_text as telegram_incoming_text,
+    normalize_allowlist as normalize_telegram_allowlist,
+    sender_is_allowed as telegram_sender_is_allowed,
+    split_text as split_telegram_text,
+)
+from utils.messages.telegram_sync import TelegramChatSync
 from utils.provider_transport import PROVIDERS, close_http_client
 from utils.bots import (
     agent_bot,
     bot_prompt,
     bot_slug as store_bot_slug,
 )
+from utils.browser.main import ensure_agent_browser
 from utils.gateway.realtime import proxy_realtime_websocket
 from utils.tools.browser import BrowserUseTool
 from utils.tools.computer import ComputerSandboxTool
 from utils.tools.computer_turn import agent_tool_events
 from utils.tools.permissions import PermissionBroker
 from utils.tools.openai_speech import OpenAI_STT, OpenAI_TTS
+from utils.tools.photon import PhotonTool
+from utils.tools.telegram import TelegramTool
 from utils.tools.stt import STT as LocalWhisperSTT
 from utils.tools.tts import TTS as LocalPocketTTS
 
 from .access_log import QuietPathAccessLogFilter
-from .agents import AgentStore
+from .agents import DEFAULT_AGENT, AgentStore
 from .auth import (
     GatewayAuthMiddleware,
     create_device_token,
@@ -56,7 +76,7 @@ from .chat import (
     chat_usage,
     to_chat_completion,
 )
-from .cli_backends import CLI_BACKENDS, validate_agent_config
+from .cli_backends import CLI_BACKENDS, get_cli_backend, validate_agent_config
 from .composio_tools import ComposioTools
 from .composio_turn import composio_tool_turn
 from .mcp_servers import McpServerStore
@@ -67,6 +87,174 @@ from .settings import GatewaySettings
 # Model ids already qualified for a direct provider (`openrouter/...`,
 # `chatgpt/...`) bypass CLI-backend prefixing.
 _MODEL_PROVIDER_PREFIXES = set(PROVIDERS) | {"chatgpt"}
+
+# Known model choices per runtime, mirrored from the desktop model picker.
+_BOT_MODEL_DEFAULTS: dict[str, tuple[str, ...]] = {
+    "codex": ("gpt-6-luna", "gpt-5.6-luna"),
+    "claude": ("sonnet", "opus", "haiku"),
+    "antigravity": ("gemini-2.5-pro", "gemini-2.5-flash"),
+    "opencode": ("default",),
+    "lmstudio": ("local-model",),
+    "grok-build": ("grok-4.6",),
+    "cursor": ("auto",),
+    "hermes": (
+        "default",
+        "anthropic/claude-sonnet-4",
+        "openai/gpt-5.5",
+        "openrouter:anthropic/claude-sonnet-4",
+    ),
+    "pi": ("default",),
+    "copilot": ("auto", "claude-sonnet-4.5", "claude-haiku-4.5", "gpt-5.6-luna"),
+    "cline": ("default",),
+    "qwen": ("default",),
+    "kimi": (
+        "default",
+        "kimi-code/k3",
+        "kimi-code/k3-256k",
+        "kimi-code/kimi-for-coding",
+        "kimi-code/kimi-for-coding-highspeed",
+    ),
+    "droid": (
+        "auto",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-haiku-4-5-20251001",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gemini-3.1-pro-preview",
+        "glm-5.2",
+        "kimi-k3",
+        "grok-4.6",
+    ),
+    "command-code": ("default",),
+    "kiro": ("default",),
+    "qoder": ("default",),
+    "omp": ("default",),
+    "minimax-code": ("default",),
+    "mistral-vibe": (
+        "mistral-medium-3.5",
+        "mistral-medium",
+        "mistral-large",
+        "codestral",
+        "zai-glm-5-3",
+        "zai-glm-5-3-flash",
+    ),
+    "gemini": ("default",),
+    "deepseek": ("default",),
+}
+
+COMPUTER_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
+    ("auto", "Auto"),
+    ("host", "This computer"),
+    ("local_vm", "Local VM"),
+    ("vps", "VPS"),
+    ("browser", "Browser"),
+)
+
+PICKER_PAGE_SIZE = 8
+
+
+def picker_state(
+    prompt: str,
+    ids: list[str],
+    labels: list[str] | None = None,
+    *,
+    note: str = "",
+) -> dict[str, Any]:
+    return {
+        "prompt": prompt,
+        "ids": list(ids),
+        "labels": list(labels) if labels is not None else [str(item) for item in ids],
+        "page": 0,
+        "note": note,
+    }
+
+
+def render_picker_page(state: dict[str, Any]) -> tuple[list[str], str]:
+    ids = state["ids"]
+    labels = state["labels"]
+    total = max(1, (len(ids) + PICKER_PAGE_SIZE - 1) // PICKER_PAGE_SIZE)
+    page = max(0, min(int(state.get("page") or 0), total - 1))
+    state["page"] = page
+    start = page * PICKER_PAGE_SIZE
+    end = start + PICKER_PAGE_SIZE
+    page_ids = ids[start:end]
+    page_labels = labels[start:end]
+    lines = [str(state.get("prompt") or "")]
+    for index, label in enumerate(page_labels, 1):
+        lines.append(f"{index}. {label}")
+    if total > 1:
+        lines.append(f"Page {page + 1} of {total}.")
+        nav: list[str] = []
+        if page > 0:
+            nav.append("Send prev for the previous page.")
+        if page < total - 1:
+            nav.append("Send next for the next page.")
+        if nav:
+            lines.append(" ".join(nav))
+    note = str(state.get("note") or "").strip()
+    if note:
+        lines.append(note)
+    lines.append(f"Reply with a number from 1 to {len(page_ids)}.")
+    return page_ids, "\n".join(lines)
+
+
+def picker_page_command(state: dict[str, Any], text: str) -> bool:
+    lowered = text.strip().lower()
+    page = int(state.get("page") or 0)
+    if lowered in {"next", "more", "n"}:
+        state["page"] = page + 1
+        return True
+    if lowered in {"prev", "previous", "back", "p"}:
+        state["page"] = max(0, page - 1)
+        return True
+    if lowered.startswith("page "):
+        raw = lowered.split(maxsplit=1)[1].strip()
+        if raw.isdigit():
+            state["page"] = max(0, int(raw) - 1)
+            return True
+    return False
+
+
+def picker_choice(state: dict[str, Any], text: str) -> str | None:
+    raw = text.strip()
+    if not raw.isdigit():
+        return None
+    page_ids, _ = render_picker_page(state)
+    index = int(raw)
+    if 1 <= index <= len(page_ids):
+        return page_ids[index - 1]
+    return None
+
+
+def picker_page_entries(
+    state: dict[str, Any],
+) -> tuple[list[tuple[str, str]], int, int]:
+    ids = state["ids"]
+    labels = state["labels"]
+    total = max(1, (len(ids) + PICKER_PAGE_SIZE - 1) // PICKER_PAGE_SIZE)
+    page = max(0, min(int(state.get("page") or 0), total - 1))
+    state["page"] = page
+    start = page * PICKER_PAGE_SIZE
+    end = start + PICKER_PAGE_SIZE
+    return list(zip(ids[start:end], labels[start:end])), page, total
+
+
+_COMPUTER_TARGET_ALIASES: dict[str, str] = {
+    "auto": "auto",
+    "automatic": "auto",
+    "host": "host",
+    "this computer": "host",
+    "computer": "host",
+    "this": "host",
+    "local": "host",
+    "local vm": "local_vm",
+    "local_vm": "local_vm",
+    "vm": "local_vm",
+    "vps": "vps",
+    "server": "vps",
+    "browser": "browser",
+}
 
 
 def _next_speech_chunk(iterator: Any) -> tuple[bool, bytes]:
@@ -152,6 +340,30 @@ def create_app(
         else Path.home() / ".memo" / "mcp-servers.json"
     )
     composio = composio_tools or ComposioTools()
+    photon_tool = PhotonTool()
+    photon_chat = PhotonChatSync()
+    photon_stream_task: asyncio.Task[None] | None = None
+    photon_tasks: set[asyncio.Task[None]] = set()
+    photon_space_tasks: dict[str, asyncio.Task[None]] = {}
+    photon_pending_approvals: dict[str, dict[str, Any]] = {}
+    photon_pending_bot_picks: dict[str, dict[str, Any]] = {}
+    photon_pending_group_picks: dict[str, dict[str, Any]] = {}
+    photon_pending_model_picks: dict[str, dict[str, Any]] = {}
+    photon_pending_computer_picks: dict[str, dict[str, Any]] = {}
+    photon_pending_permissions: dict[str, dict[str, Any]] = {}
+    photon_reply_counters: dict[str, int] = {}
+    telegram_tool = TelegramTool()
+    telegram_chat = TelegramChatSync()
+    telegram_stream_task: asyncio.Task[None] | None = None
+    telegram_tasks: set[asyncio.Task[None]] = set()
+    telegram_chat_tasks: dict[str, asyncio.Task[None]] = {}
+    telegram_pending_approvals: dict[str, dict[str, Any]] = {}
+    telegram_pending_bot_picks: dict[str, dict[str, Any]] = {}
+    telegram_pending_group_picks: dict[str, dict[str, Any]] = {}
+    telegram_pending_model_picks: dict[str, dict[str, Any]] = {}
+    telegram_pending_computer_picks: dict[str, dict[str, Any]] = {}
+    telegram_pending_permissions: dict[str, dict[str, Any]] = {}
+    telegram_reply_counters: dict[str, int] = {}
     computer_tools: dict[str, ComputerSandboxTool] = {}
 
     def computer_for(payload: dict[str, Any]) -> ComputerSandboxTool:
@@ -164,6 +376,8 @@ def create_app(
         if not isinstance(target, str) or not target.strip():
             target = "host"
         target = target.strip()
+        if target == "auto" or target == "browser":
+            target = "host"
         if target not in computer_tools:
             computer_tools[target] = ComputerSandboxTool(computer_target=target)
         return computer_tools[target]
@@ -213,7 +427,10 @@ def create_app(
         allow_browser: bool,
         allow_computer: bool,
         interactive_permissions: bool,
+        allow_tools: bool = True,
     ):
+        if not allow_tools:
+            return await sdk.responses(payload)
         agent = payload.get("memo_agent", {})
         configured_tools = agent.get("allowedTools")
         allowed_tools = (
@@ -238,8 +455,27 @@ def create_app(
                 toolkits,
                 allowed_tools=agent.get("allowedComposioTools", ["*"]),
             )
-        computer_enabled = allow_computer and settings.computer_enabled
-        if allow_browser or computer_enabled:
+        computer_target = (
+            agent.get("computerTarget", "host")
+            if isinstance(agent, dict)
+            else "host"
+        )
+        computer_enabled = (
+            allow_computer
+            and settings.computer_enabled
+            and computer_target != "browser"
+        )
+        photon_enabled = (
+            photon_tool.configured
+            and isinstance(agent, dict)
+            and agent_has_photon(agent)
+        )
+        telegram_enabled = (
+            telegram_tool.configured
+            and isinstance(agent, dict)
+            and agent_has_telegram(agent)
+        )
+        if allow_browser or computer_enabled or photon_enabled or telegram_enabled:
             from .sdk import SDKResponseStream
 
             return SDKResponseStream(
@@ -248,6 +484,8 @@ def create_app(
                     payload,
                     browser_tool=web_tool if allow_browser else None,
                     computer_tool=computer_for(payload) if computer_enabled else None,
+                    photon_tool=photon_tool if photon_enabled else None,
+                    telegram_tool=telegram_tool if telegram_enabled else None,
                     permission_broker=(approvals if interactive_permissions else None),
                     permission_mode=agent.get("permissionMode", "always_ask"),
                 )
@@ -260,6 +498,7 @@ def create_app(
         allow_browser: bool = True,
         allow_computer: bool = False,
         interactive_permissions: bool = False,
+        allow_tools: bool = True,
     ):
         route = router.route(payload)
         agent = payload.get("memo_agent")
@@ -334,6 +573,7 @@ def create_app(
                 allow_browser=allow_browser,
                 allow_computer=allow_computer,
                 interactive_permissions=interactive_permissions,
+                allow_tools=allow_tools,
             )
         except Exception:
             # SDK/provider path failed (e.g. missing API key). Backends with a
@@ -363,6 +603,7 @@ def create_app(
                         allow_browser=allow_browser,
                         allow_computer=allow_computer,
                         interactive_permissions=interactive_permissions,
+                        allow_tools=allow_tools,
                     )
                 except Exception:
                     logging.getLogger("memo.cli").warning(
@@ -387,6 +628,2525 @@ def create_app(
                 allow_browser=allow_browser,
                 allow_computer=allow_computer,
                 interactive_permissions=interactive_permissions,
+                allow_tools=allow_tools,
+            )
+
+    def photon_agent_file() -> Path:
+        override = os.environ.get("MEMO_PHOTON_AGENT_FILE", "").strip()
+        if override:
+            return Path(override).expanduser()
+        return Path.home() / ".memo" / "photon-agent-id.txt"
+
+    def read_photon_agent_file() -> str:
+        try:
+            return photon_agent_file().read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def write_photon_agent_file(agent_id: str) -> None:
+        path = photon_agent_file()
+        try:
+            if not agent_id.strip():
+                path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(f"{path.suffix}.tmp")
+            temporary.write_text(agent_id.strip(), encoding="utf-8")
+            temporary.replace(path)
+        except OSError as exc:
+            logging.getLogger("memo.photon").warning(
+                "Could not save Photon bot selection: %s", exc
+            )
+
+    def photon_bots() -> list[dict[str, Any]]:
+        return [
+            agent
+            for agent in agents.list()
+            if agent.get("id") != DEFAULT_AGENT["id"]
+        ]
+
+    def photon_selection_raw() -> str:
+        return (
+            read_photon_agent_file()
+            or os.environ.get("MEMO_PHOTON_AGENT_ID", "").strip()
+        )
+
+    def photon_selected_group() -> dict[str, Any] | None:
+        selection = photon_selection_raw()
+        if not selection.startswith("group:"):
+            return None
+        group_id = selection[len("group:") :].strip()
+        if not group_id:
+            return None
+        return next(
+            (
+                group
+                for group in load_agent_groups()
+                if group.get("id") == group_id
+            ),
+            None,
+        )
+
+    def photon_group_members(group: dict[str, Any]) -> list[dict[str, Any]]:
+        bots = photon_bots()
+        by_id = {str(bot.get("id") or ""): bot for bot in bots}
+        members = group.get("memberIds") if isinstance(group.get("memberIds"), list) else []
+        return [
+            by_id[member_id]
+            for member_id in members
+            if isinstance(member_id, str) and member_id in by_id
+        ]
+
+    def photon_active_scope() -> str:
+        group = photon_selected_group()
+        if group is not None:
+            return f"group.{group.get('id')}"
+        selection = photon_selection_raw()
+        if selection and not selection.startswith("group:"):
+            return selection
+        return str(photon_agent().get("id") or "")
+
+    def photon_agent() -> dict[str, Any]:
+        members = photon_bots()
+        group = photon_selected_group()
+        if group is not None:
+            group_members = photon_group_members(group)
+            if group_members:
+                return group_members[0]
+            return {}
+        selected_id = photon_selection_raw()
+        if selected_id:
+            selected = next(
+                (agent for agent in members if agent.get("id") == selected_id),
+                None,
+            )
+            if selected is not None:
+                return selected
+        return next(
+            (
+                agent
+                for agent in members
+                if agent_bot(agent).get("photon") is True
+            ),
+            {},
+        )
+
+    def find_photon_bot(query: str) -> dict[str, Any] | None:
+        wanted = query.strip()
+        if not wanted:
+            return None
+        lowered = wanted.lower()
+        slug = store_bot_slug(wanted)
+        bots = photon_bots()
+        for bot in bots:
+            if str(bot.get("id") or "").strip().lower() == lowered:
+                return bot
+            if store_bot_slug(str(bot.get("name") or "")) == slug:
+                return bot
+            if store_bot_slug(str(agent_bot(bot).get("command") or "")) == slug:
+                return bot
+        for bot in bots:
+            name = str(bot.get("name") or "").lower()
+            bot_id = str(bot.get("id") or "").lower()
+            if lowered in name or lowered in bot_id:
+                return bot
+        return None
+
+    def find_photon_group(query: str) -> dict[str, Any] | None:
+        wanted = query.strip()
+        if not wanted:
+            return None
+        lowered = wanted.lower()
+        slug = store_bot_slug(wanted)
+        groups = load_agent_groups()
+        for group in groups:
+            if str(group.get("id") or "").lower() == lowered:
+                return group
+            if store_bot_slug(str(group.get("name") or "")) == slug:
+                return group
+        for group in groups:
+            name = str(group.get("name") or "").lower()
+            if lowered in name or lowered in str(group.get("id") or "").lower():
+                return group
+        return None
+
+    def agent_has_photon(agent: dict[str, Any]) -> bool:
+        group = photon_selected_group()
+        if group is not None:
+            agent_id = agent.get("id")
+            if isinstance(agent_id, str) and agent_id.strip():
+                members = group.get("memberIds")
+                if isinstance(members, list):
+                    return agent_id.strip() in members
+            name = agent.get("name")
+            if isinstance(name, str) and name.strip():
+                slug = store_bot_slug(name)
+                return any(
+                    store_bot_slug(str(member.get("name") or "")) == slug
+                    for member in photon_group_members(group)
+                )
+            return False
+        selected = photon_agent()
+        if not selected:
+            return False
+        agent_id = agent.get("id")
+        if isinstance(agent_id, str) and agent_id.strip():
+            return agent_id.strip() == selected.get("id")
+        name = agent.get("name")
+        if isinstance(name, str) and name.strip():
+            return store_bot_slug(name) == store_bot_slug(
+                str(selected.get("name") or "")
+            )
+        return False
+
+    def photon_space_id(message: dict[str, Any]) -> str:
+        space = message.get("space") if isinstance(message.get("space"), dict) else {}
+        value = space.get("id")
+        return value.strip() if isinstance(value, str) else ""
+
+    async def send_photon_message(
+        message: dict[str, Any],
+        text: str,
+        *,
+        status: str,
+        agent_id: str | None = None,
+        sync_desktop: bool = True,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any] | None:
+        message_id = str(message.get("id") or "")
+        key = idempotency_key
+        if key is None:
+            counter = photon_reply_counters.get(message_id, 0) + 1
+            photon_reply_counters[message_id] = counter
+            key = f"reply-{message_id}-{status}-{counter}"
+        try:
+            sent = await asyncio.to_thread(
+                photon_tool.client.reply_to_message,
+                message,
+                text,
+                idempotency_key=key,
+            )
+        except PhotonError as exc:
+            logging.getLogger("memo.photon").warning(
+                "Could not send Photon %s message for %s: %s",
+                status,
+                message.get("id"),
+                exc,
+            )
+            return None
+        if sync_desktop:
+            target_agent = agent_id or photon_active_scope()
+            await asyncio.to_thread(
+                photon_chat.sync_outgoing,
+                target_agent,
+                message,
+                text,
+                sent if isinstance(sent, dict) else None,
+            )
+        return sent if isinstance(sent, dict) else {}
+
+    def photon_reply_text(
+        response: dict[str, Any], deltas: list[str]
+    ) -> str:
+        output = response.get("output")
+        parts: list[str] = []
+        if isinstance(output, list):
+            for item in output:
+                if not isinstance(item, dict) or item.get("type") != "message":
+                    continue
+                content = item.get("content")
+                if isinstance(content, str):
+                    parts.append(content)
+                elif isinstance(content, list):
+                    for part in content:
+                        if not isinstance(part, dict) or part.get("type") not in {
+                            "output_text",
+                            "text",
+                        }:
+                            continue
+                        value = part.get("text")
+                        if isinstance(value, str):
+                            parts.append(value)
+        text = "".join(parts).strip()
+        if text:
+            return text
+        return "".join(deltas).strip()
+
+    async def run_photon_turn(
+        bot: dict[str, Any],
+        message: dict[str, Any],
+        text: str,
+        group: dict[str, Any] | None = None,
+    ) -> None:
+        log = logging.getLogger("memo.photon")
+        space_id = photon_space_id(message)
+        message_id = str(message.get("id") or "")
+        platform = str(message.get("platform") or "message")
+        if group is not None:
+            group_id = str(group.get("id") or "").strip()
+            bot_id = (
+                f"group.{group_id}" if group_id else str(bot.get("id") or "")
+            )
+            members = photon_group_members(group)
+        else:
+            bot_id = str(bot.get("id") or "")
+            members = [bot] if bot else []
+        turn_id = f"photon-turn-{uuid.uuid4().hex}"
+        turn_parts: list[dict[str, Any]] = [
+            {"type": "reasoning", "text": "Thinking"}
+        ]
+
+        async def sync_turn(*, running: bool = True) -> None:
+            await asyncio.to_thread(
+                photon_chat.sync_assistant_turn,
+                agent_id=bot_id,
+                message=message,
+                turn_id=turn_id,
+                parts=[dict(part) for part in turn_parts],
+                running=running,
+            )
+
+        await sync_turn()
+        await send_photon_message(
+            message,
+            "📚: Thinking",
+            status="thinking",
+            agent_id=bot_id,
+            sync_desktop=False,
+        )
+        tool_names: dict[str, str] = {}
+        reply = ""
+        turn_permissions: set[str] = set()
+        try:
+            if not members:
+                error_text = "⚠️: No bots from this group are available."
+                turn_parts.append({"type": "text", "text": error_text})
+                await sync_turn(running=False)
+                await send_photon_message(
+                    message,
+                    error_text,
+                    status="error",
+                    agent_id=bot_id,
+                    sync_desktop=False,
+                )
+                return
+            combined_replies: list[str] = []
+            transcript = ""
+            group_name = (
+                str(group.get("name") or "Agent group")
+                if group is not None
+                else ""
+            )
+            for member in members:
+                member_name = str(
+                    member.get("name") or member.get("id") or "Agent"
+                )
+                instructions = bot_prompt(member)
+                if group is not None:
+                    context_lines = [
+                        (
+                            f'You are collaborating in the agent group "{group_name}". '
+                            f"Respond as {member_name}, from your own role and "
+                            "expertise. Address useful points from the other "
+                            "agents and do not impersonate them."
+                        ),
+                        (
+                            f"Earlier agent replies in this turn:\n{transcript}"
+                            if transcript
+                            else "You are the first agent to respond this turn."
+                        ),
+                    ]
+                    instructions += "\n\n" + "\n\n".join(context_lines)
+                instructions += (
+                    "\n\nYou may use emojis in your replies when they fit."
+                )
+                payload = {
+                    "model": settings.model_alias,
+                    "instructions": instructions,
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": (
+                                f"A person sent this {platform} message to your "
+                                "Photon agent. Write only the reply text to send "
+                                "back.\n\n" + text
+                            ),
+                        }
+                    ],
+                    "memo_agent": {
+                        **_bot_agent(member),
+                        "computerTarget": str(
+                            member.get("computerTarget") or "host"
+                        ),
+                    },
+                }
+                member_deltas: list[str] = []
+                member_reply = ""
+                stream = await start_response(
+                    payload,
+                    allow_browser=True,
+                    allow_computer=True,
+                    interactive_permissions=True,
+                    allow_tools=True,
+                )
+                events = (
+                    stream.events() if hasattr(stream, "events") else stream
+                )
+                async for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    event_type = event.get("type")
+                    if event_type == "response.output_text.delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, str):
+                            member_deltas.append(delta)
+                    elif event_type == "memo.tool_call.started":
+                        call = event.get("tool_call")
+                        if isinstance(call, dict):
+                            call_id = call.get("id")
+                            name = call.get("name")
+                            if isinstance(call_id, str) and isinstance(name, str):
+                                tool_names[call_id] = name
+                                arguments = call.get("arguments")
+                                if not isinstance(arguments, dict):
+                                    arguments = {}
+                                turn_parts.append(
+                                    {
+                                        "type": "tool-call",
+                                        "toolCallId": call_id,
+                                        "toolName": name,
+                                        "args": arguments,
+                                        "argsText": json.dumps(arguments),
+                                    }
+                                )
+                                await sync_turn()
+                    elif event_type == "memo.tool_call.completed":
+                        call = event.get("tool_call")
+                        if isinstance(call, dict):
+                            call_id = str(call.get("id") or "")
+                            name = call.get("name")
+                            if not isinstance(name, str) or not name:
+                                name = tool_names.get(call_id, "tool")
+                            raw_result = call.get("result")
+                            if isinstance(raw_result, dict):
+                                desktop_result = {
+                                    key: value
+                                    for key, value in raw_result.items()
+                                    if key
+                                    not in {
+                                        "image_url",
+                                        "image_width",
+                                        "image_height",
+                                    }
+                                }
+                            else:
+                                desktop_result = raw_result
+                            is_error = call.get("is_error")
+                            part = next(
+                                (
+                                    item
+                                    for item in turn_parts
+                                    if item.get("type") == "tool-call"
+                                    and item.get("toolCallId") == call_id
+                                ),
+                                None,
+                            )
+                            if part is not None:
+                                part["result"] = desktop_result
+                                part["isError"] = bool(is_error)
+                                await sync_turn()
+                            pending_approval = (
+                                photon_pending_approvals.get(space_id)
+                                if space_id
+                                else None
+                            )
+                            if pending_approval and pending_approval.get(
+                                "permission_id"
+                            ) not in approvals.pending_ids:
+                                photon_pending_approvals.pop(space_id, None)
+                                photon_pending_permissions.pop(
+                                    str(
+                                        pending_approval.get("permission_id")
+                                        or ""
+                                    ),
+                                    None,
+                                )
+                            await send_photon_message(
+                                message,
+                                f"🔧: Tool used {name}",
+                                status="tool",
+                                agent_id=bot_id,
+                                sync_desktop=False,
+                            )
+                    elif event_type == "memo.permission.requested":
+                        permission = event.get("permission")
+                        if isinstance(permission, dict):
+                            permission_id = permission.get("id")
+                            call_id = str(permission.get("tool_call_id") or "")
+                            tool_name = tool_names.get(call_id, "tool")
+                            if isinstance(permission_id, str) and permission_id:
+                                turn_permissions.add(permission_id)
+                                photon_pending_permissions[permission_id] = {
+                                    **permission,
+                                    "id": permission_id,
+                                    "tool": tool_name,
+                                }
+                                prompt = (
+                                    "🔐 Say approve to approve tool: "
+                                    f"{tool_name} or decline to disapprove the tool."
+                                )
+                                if space_id:
+                                    photon_pending_approvals[space_id] = {
+                                        "permission_id": permission_id,
+                                        "tool": tool_name,
+                                        "prompt": prompt,
+                                        "bot_id": bot_id,
+                                    }
+                                await send_photon_message(
+                                    message,
+                                    prompt,
+                                    status="approval",
+                                    agent_id=bot_id,
+                                    sync_desktop=False,
+                                )
+                    elif event_type == "response.completed":
+                        response = event.get("response")
+                        if isinstance(response, dict):
+                            member_reply = photon_reply_text(
+                                response, member_deltas
+                            )
+                member_reply = member_reply.strip()
+                if not member_reply:
+                    continue
+                if group is not None:
+                    combined_replies.append(
+                        f"// {member_name}\n{member_reply}"
+                    )
+                    transcript += f"{member_name}: {member_reply}\n\n"
+                else:
+                    combined_replies.append(member_reply)
+            reply = "\n\n".join(combined_replies).strip()
+        except asyncio.CancelledError:
+            turn_parts.append({"type": "text", "text": "🛑: Stopped."})
+            try:
+                await sync_turn(running=False)
+            except Exception:
+                pass
+            raise
+        except Exception as exc:
+            log.exception("Photon turn failed for %s", message.get("id"))
+            detail = str(exc).strip() or type(exc).__name__
+            if len(detail) > 400:
+                detail = detail[:400].rstrip() + "…"
+            error_text = (
+                "⚠️: Something went wrong while working on your message.\n"
+                f"Reason: {type(exc).__name__}: {detail}"
+            )
+            turn_parts.append({"type": "text", "text": error_text})
+            await sync_turn(running=False)
+            await send_photon_message(
+                message,
+                error_text,
+                status="error",
+                agent_id=bot_id,
+                sync_desktop=False,
+            )
+            return
+        finally:
+            if space_id:
+                pending = photon_pending_approvals.get(space_id)
+                if pending and pending.get("permission_id") in turn_permissions:
+                    photon_pending_approvals.pop(space_id, None)
+                if photon_space_tasks.get(space_id) is asyncio.current_task():
+                    photon_space_tasks.pop(space_id, None)
+            for permission_id in turn_permissions:
+                photon_pending_permissions.pop(permission_id, None)
+            photon_reply_counters.pop(message_id, None)
+        if reply:
+            turn_parts.append({"type": "text", "text": reply})
+        await sync_turn(running=False)
+        if not reply:
+            log.warning(
+                "Photon agent returned no text for %s.", message.get("id")
+            )
+            return
+        try:
+            sent = await asyncio.to_thread(
+                photon_tool.client.reply_to_message, message, reply
+            )
+        except PhotonError as exc:
+            if exc.code == "INVALID_CONTENT":
+                log.warning(
+                    "Photon refused the reply for %s: %s", message.get("id"), exc
+                )
+                return
+            log.exception("Photon could not send the reply for %s", message.get("id"))
+            return
+        log.info("Sent Photon reply %s to %s.", sent.get("id"), message.get("id"))
+
+    async def handle_photon_event(event: dict[str, Any]) -> None:
+        if not isinstance(event, dict) or event.get("type") != "message.received":
+            return
+        data = event.get("data") if isinstance(event.get("data"), dict) else {}
+        message = data.get("object")
+        text = incoming_text(message)
+        if text is None or not isinstance(message, dict):
+            return
+        log = logging.getLogger("memo.photon")
+        allowed_entries = photon_allowed_entries()
+        if allowed_entries and not sender_is_allowed(message, allowed_entries):
+            log.info(
+                "Photon message skipped: sender is not in the allowed list."
+            )
+            return
+        space_id = photon_space_id(message)
+        pending = photon_pending_approvals.get(space_id) if space_id else None
+        command_text = text.strip()
+        command = ""
+        if command_text.startswith("/"):
+            command = command_text.split(maxsplit=1)[0].lower()
+        active_bot_id = str(
+            (pending or {}).get("bot_id") or photon_active_scope() or ""
+        )
+
+        async def reply_command(reply: str) -> None:
+            if active_bot_id:
+                await asyncio.to_thread(
+                    photon_chat.sync_incoming, active_bot_id, message, text
+                )
+            await send_photon_message(
+                message,
+                reply,
+                status="command",
+                agent_id=active_bot_id,
+                sync_desktop=bool(active_bot_id),
+            )
+
+        def clear_pending_picks() -> None:
+            if not space_id:
+                return
+            photon_pending_bot_picks.pop(space_id, None)
+            photon_pending_group_picks.pop(space_id, None)
+            photon_pending_model_picks.pop(space_id, None)
+            photon_pending_computer_picks.pop(space_id, None)
+            pending_for_space = photon_pending_approvals.pop(space_id, None)
+            if pending_for_space:
+                permission_id = str(
+                    pending_for_space.get("permission_id") or ""
+                )
+                approvals.resolve(permission_id, False)
+                photon_pending_permissions.pop(permission_id, None)
+
+        async def switch_bot(target: dict[str, Any]) -> None:
+            nonlocal active_bot_id
+            target_id = str(target.get("id") or "").strip()
+            os.environ["MEMO_PHOTON_AGENT_ID"] = target_id
+            await asyncio.to_thread(write_photon_agent_file, target_id)
+            active_bot_id = target_id
+            clear_pending_picks()
+
+        async def switch_group(target: dict[str, Any]) -> None:
+            nonlocal active_bot_id
+            group_id = str(target.get("id") or "").strip()
+            selection = f"group:{group_id}"
+            os.environ["MEMO_PHOTON_AGENT_ID"] = selection
+            await asyncio.to_thread(write_photon_agent_file, selection)
+            active_bot_id = f"group.{group_id}"
+            clear_pending_picks()
+
+        if command in {"/help", "/commands"}:
+            await reply_command(
+                "✨ Photon commands:\n"
+                "/help — show this list\n"
+                "/status — show the Photon bot and settings\n"
+                "/bot — list bots and pick one by number\n"
+                "/group — list groups and pick one by number\n"
+                "/model — list models and pick one, or /model <name>\n"
+                "/computer — pick the computer to use\n"
+                "/approve — approve the waiting tool\n"
+                "/decline — decline the waiting tool\n"
+                "/stop — stop the current task\n"
+                "Lists with pages: send next or prev."
+            )
+            return
+        if command == "/bot":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            if not query:
+                current_bot = photon_agent()
+                current_id = (
+                    ""
+                    if photon_selected_group() is not None
+                    else str(current_bot.get("id") or "")
+                )
+                bots = photon_bots()
+                pick_ids: list[str] = []
+                pick_labels: list[str] = []
+                for item in bots:
+                    item_id = str(item.get("id") or "").strip()
+                    if not item_id:
+                        continue
+                    item_name = str(item.get("name") or item_id)
+                    command_name = str(agent_bot(item).get("command") or "")
+                    suffix = f" (/{command_name})" if command_name else ""
+                    marker = " — current" if item_id == current_id else ""
+                    pick_ids.append(item_id)
+                    pick_labels.append(f"{item_name}{suffix}{marker}")
+                if not pick_ids:
+                    await reply_command("🤷: No bots are available.")
+                    return
+                clear_pending_picks()
+                state = picker_state(
+                    "🤖 Pick a Photon bot:", pick_ids, pick_labels
+                )
+                if space_id:
+                    photon_pending_bot_picks[space_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(page_text)
+                return
+            target = find_photon_bot(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No bot matches \"{query}\". Send /bot to see the list."
+                )
+                return
+            await switch_bot(target)
+            await reply_command(
+                f"✅: Photon now uses {target.get('name') or target.get('id')}."
+            )
+            return
+        if command == "/group":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            if not query:
+                groups = load_agent_groups()
+                if not groups:
+                    await reply_command("🤷: No groups available.")
+                    return
+                current_group = photon_selected_group()
+                current_group_id = (
+                    str(current_group.get("id") or "")
+                    if current_group is not None
+                    else ""
+                )
+                group_pick_ids: list[str] = []
+                group_pick_labels: list[str] = []
+                for group in groups:
+                    group_id = str(group.get("id") or "").strip()
+                    if not group_id:
+                        continue
+                    group_name = str(group.get("name") or group_id)
+                    member_count = len(photon_group_members(group))
+                    marker = (
+                        " — current"
+                        if group_id == current_group_id
+                        else ""
+                    )
+                    group_pick_ids.append(group_id)
+                    group_pick_labels.append(
+                        f"{group_name} ({member_count} bots){marker}"
+                    )
+                if not group_pick_ids:
+                    await reply_command("🤷: No groups available.")
+                    return
+                clear_pending_picks()
+                state = picker_state(
+                    "👥 Pick a Photon group:",
+                    group_pick_ids,
+                    group_pick_labels,
+                )
+                if space_id:
+                    photon_pending_group_picks[space_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(page_text)
+                return
+            target_group = find_photon_group(query)
+            if target_group is None:
+                await reply_command(
+                    f"❓ No group matches \"{query}\". Send /group to see the list."
+                )
+                return
+            await switch_group(target_group)
+            await reply_command(
+                f"✅: Photon now uses the group {target_group.get('name') or target_group.get('id')}."
+            )
+            return
+        if command == "/model":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_model = effective_bot_model(current_bot)
+            choices = await asyncio.to_thread(bot_model_choices, current_bot)
+            if not query:
+                pick_labels = [
+                    f"{item}{' — current' if item == current_model else ''}"
+                    for item in choices
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "🧠 Pick a Photon model:",
+                    choices,
+                    pick_labels,
+                    note="Or send /model <name>. Lists with pages: send next or prev.",
+                )
+                if space_id:
+                    photon_pending_model_picks[space_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(page_text)
+                return
+            lowered = query.lower()
+            match = next(
+                (item for item in choices if item.lower() == lowered), None
+            )
+            if match is None:
+                partial = [item for item in choices if lowered in item.lower()]
+                if len(partial) == 1:
+                    match = partial[0]
+            chosen = match or (query if " " not in query else None)
+            if not chosen:
+                await reply_command(
+                    f"❓ No model matches \"{query}\". Send /model to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(apply_bot_model, current_bot, chosen)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the model: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(f"✅: Photon now uses the model {chosen}.")
+            return
+        if command == "/computer":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_target = str(current_bot.get("computerTarget") or "host")
+            if not query:
+                pick_ids = [value for value, _ in COMPUTER_TARGET_CHOICES]
+                pick_labels = [
+                    f"{label}{' — current' if value == current_target else ''}"
+                    for value, label in COMPUTER_TARGET_CHOICES
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "💻 Pick a Photon computer:", pick_ids, pick_labels
+                )
+                if space_id:
+                    photon_pending_computer_picks[space_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(page_text)
+                return
+            target = resolve_computer_target(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No computer matches \"{query}\". Send /computer to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(apply_bot_computer, current_bot, target)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the computer: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(
+                f"✅: Photon now uses the computer {computer_target_label(target)}."
+            )
+            return
+        if command == "/status":
+            group = photon_selected_group()
+            bot = photon_agent()
+            allowed = photon_allowed_entries()
+            listening = (
+                photon_stream_task is not None
+                and not photon_stream_task.done()
+            )
+            bot_name = str(bot.get("name") or "").strip()
+            if group is not None:
+                target_line = (
+                    f"Group: {group.get('name') or group.get('id')}"
+                )
+            else:
+                target_line = f"Bot: {bot_name or 'none selected'}"
+            model_line = effective_bot_model(bot) if bot else "none"
+            computer_line = computer_target_label(
+                str(bot.get("computerTarget") or "host") if bot else "host"
+            )
+            await reply_command(
+                "📡 Photon status\n"
+                f"{target_line}\n"
+                f"Model: {model_line}\n"
+                f"Computer: {computer_line}\n"
+                f"Allowed senders: {len(allowed) if allowed else 'everyone'}\n"
+                f"Listening: {'yes' if listening else 'no'}\n"
+                "Change it in Memo Settings → API keys, or with /bot, /group, /model, or /computer."
+            )
+            return
+        if command == "/stop":
+            running = photon_space_tasks.get(space_id) if space_id else None
+            if running is not None and not running.done():
+                running.cancel()
+                await reply_command("🛑: Stopped the current task.")
+            else:
+                await reply_command("🤷: Nothing is running right now.")
+            return
+        if command in {"/approve", "/decline"} and pending is None:
+            await reply_command("🤷: No approval is waiting right now.")
+            return
+        if command and pending is None:
+            await reply_command(
+                f"❓ Unknown command: {command}\nSend /help to see the commands."
+            )
+            return
+        bot_state = (
+            photon_pending_bot_picks.get(space_id)
+            if space_id and not command
+            else None
+        )
+        if bot_state is not None:
+            if picker_page_command(bot_state, text):
+                _, page_text = render_picker_page(bot_state)
+                await reply_command(page_text)
+                return
+            chosen_id = picker_choice(bot_state, text)
+            target = (
+                next(
+                    (
+                        item
+                        for item in photon_bots()
+                        if item.get("id") == chosen_id
+                    ),
+                    None,
+                )
+                if chosen_id
+                else None
+            )
+            if target is None:
+                _, page_text = render_picker_page(bot_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            await switch_bot(target)
+            await reply_command(
+                f"✅: Photon now uses {target.get('name') or target.get('id')}."
+            )
+            return
+        group_state = (
+            photon_pending_group_picks.get(space_id)
+            if space_id and not command
+            else None
+        )
+        if group_state is not None:
+            if picker_page_command(group_state, text):
+                _, page_text = render_picker_page(group_state)
+                await reply_command(page_text)
+                return
+            chosen_group_id = picker_choice(group_state, text)
+            target_group = (
+                next(
+                    (
+                        group
+                        for group in load_agent_groups()
+                        if group.get("id") == chosen_group_id
+                    ),
+                    None,
+                )
+                if chosen_group_id
+                else None
+            )
+            if target_group is None:
+                _, page_text = render_picker_page(group_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            await switch_group(target_group)
+            await reply_command(
+                f"✅: Photon now uses the group {target_group.get('name') or target_group.get('id')}."
+            )
+            return
+        model_state = (
+            photon_pending_model_picks.get(space_id)
+            if space_id and not command
+            else None
+        )
+        if model_state is not None:
+            if picker_page_command(model_state, text):
+                _, page_text = render_picker_page(model_state)
+                await reply_command(page_text)
+                return
+            chosen_model = picker_choice(model_state, text)
+            if chosen_model is None:
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{render_picker_page(model_state)[1]}"
+                )
+                return
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(apply_bot_model, current_bot, chosen_model)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the model: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(
+                f"✅: Photon now uses the model {chosen_model}."
+            )
+            return
+        computer_state = (
+            photon_pending_computer_picks.get(space_id)
+            if space_id and not command
+            else None
+        )
+        if computer_state is not None:
+            if picker_page_command(computer_state, text):
+                _, page_text = render_picker_page(computer_state)
+                await reply_command(page_text)
+                return
+            chosen_target = picker_choice(computer_state, text)
+            if chosen_target is None:
+                _, page_text = render_picker_page(computer_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_computer, current_bot, chosen_target
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the computer: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Photon now uses the computer "
+                f"{computer_target_label(chosen_target)}."
+            )
+            return
+        if pending is not None:
+            bot_id = active_bot_id
+            await asyncio.to_thread(
+                photon_chat.sync_incoming, bot_id, message, text
+            )
+            answer = text.strip().lower().lstrip("/")
+            if answer in {"approve", "decline"}:
+                permission_id = str(pending.get("permission_id") or "")
+                allowed = answer == "approve"
+                photon_pending_approvals.pop(space_id, None)
+                photon_pending_permissions.pop(permission_id, None)
+                if approvals.resolve(permission_id, allowed):
+                    tool_name = str(pending.get("tool") or "tool")
+                    if allowed:
+                        await send_photon_message(
+                            message,
+                            f"✅: Approved tool: {tool_name}",
+                            status="approval-result",
+                            agent_id=bot_id,
+                            sync_desktop=False,
+                        )
+                    else:
+                        await send_photon_message(
+                            message,
+                            f"🚫: Declined tool: {tool_name}",
+                            status="approval-result",
+                            agent_id=bot_id,
+                            sync_desktop=False,
+                        )
+                else:
+                    await send_photon_message(
+                        message,
+                        "⚠️: That approval is no longer active. Send your request again.",
+                        status="approval-expired",
+                        agent_id=bot_id,
+                        sync_desktop=False,
+                    )
+            else:
+                prompt = str(
+                    pending.get("prompt")
+                    or "Say approve to approve the tool or decline to disapprove the tool."
+                )
+                await send_photon_message(
+                    message,
+                    f"⚠️ Please reply with exactly approve or decline.\n{prompt}",
+                    status="approval-retry",
+                    agent_id=bot_id,
+                    sync_desktop=False,
+                )
+            return
+        group = photon_selected_group()
+        bot = photon_agent()
+        if group is None and not bot:
+            log.info("Photon message skipped: no bot is selected for Photon.")
+            return
+        bot_id = photon_active_scope()
+        await asyncio.to_thread(photon_chat.sync_incoming, bot_id, message, text)
+        task = asyncio.create_task(
+            run_photon_turn(bot, message, text, group=group),
+            name="memo-photon-turn",
+        )
+        photon_tasks.add(task)
+        task.add_done_callback(photon_tasks.discard)
+        if space_id:
+            photon_space_tasks[space_id] = task
+
+    async def stop_photon_stream() -> None:
+        nonlocal photon_stream_task
+        task = photon_stream_task
+        photon_stream_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    def ensure_photon_stream() -> None:
+        nonlocal photon_stream_task
+        if (
+            not photon_tool.configured
+            or os.environ.get("MEMO_PHOTON_ENABLED", "1") == "0"
+        ):
+            return
+        if photon_stream_task is None or photon_stream_task.done():
+            photon_stream_task = asyncio.create_task(
+                PhotonEventStream(photon_tool.client, handle_photon_event).run(),
+                name="memo-photon-events",
+            )
+
+    def telegram_agent_file() -> Path:
+        override = os.environ.get("MEMO_TELEGRAM_AGENT_FILE", "").strip()
+        if override:
+            return Path(override).expanduser()
+        return Path.home() / ".memo" / "telegram-agent-id.txt"
+
+    def read_telegram_agent_file() -> str:
+        try:
+            return telegram_agent_file().read_text(encoding="utf-8").strip()
+        except OSError:
+            return ""
+
+    def write_telegram_agent_file(agent_id: str) -> None:
+        path = telegram_agent_file()
+        try:
+            if not agent_id.strip():
+                path.unlink(missing_ok=True)
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(f"{path.suffix}.tmp")
+            temporary.write_text(agent_id.strip(), encoding="utf-8")
+            temporary.replace(path)
+        except OSError as exc:
+            logging.getLogger("memo.telegram").warning(
+                "Could not save Telegram bot selection: %s", exc
+            )
+
+    def telegram_bots() -> list[dict[str, Any]]:
+        return [
+            agent
+            for agent in agents.list()
+            if agent.get("id") != DEFAULT_AGENT["id"]
+        ]
+
+    def telegram_selection_raw() -> str:
+        return (
+            read_telegram_agent_file()
+            or os.environ.get("MEMO_TELEGRAM_AGENT_ID", "").strip()
+        )
+
+    def telegram_selected_group() -> dict[str, Any] | None:
+        selection = telegram_selection_raw()
+        if not selection.startswith("group:"):
+            return None
+        group_id = selection[len("group:") :].strip()
+        if not group_id:
+            return None
+        return next(
+            (
+                group
+                for group in load_agent_groups()
+                if group.get("id") == group_id
+            ),
+            None,
+        )
+
+    def telegram_group_members(group: dict[str, Any]) -> list[dict[str, Any]]:
+        bots = telegram_bots()
+        by_id = {str(bot.get("id") or ""): bot for bot in bots}
+        members = group.get("memberIds") if isinstance(group.get("memberIds"), list) else []
+        return [
+            by_id[member_id]
+            for member_id in members
+            if isinstance(member_id, str) and member_id in by_id
+        ]
+
+    def telegram_active_scope() -> str:
+        group = telegram_selected_group()
+        if group is not None:
+            return f"group.{group.get('id')}"
+        selection = telegram_selection_raw()
+        if selection and not selection.startswith("group:"):
+            return selection
+        return str(telegram_agent().get("id") or "")
+
+    def telegram_agent() -> dict[str, Any]:
+        members = telegram_bots()
+        group = telegram_selected_group()
+        if group is not None:
+            group_members = telegram_group_members(group)
+            if group_members:
+                return group_members[0]
+            return {}
+        selected_id = telegram_selection_raw()
+        if selected_id:
+            selected = next(
+                (agent for agent in members if agent.get("id") == selected_id),
+                None,
+            )
+            if selected is not None:
+                return selected
+        return {}
+
+    def find_telegram_bot(query: str) -> dict[str, Any] | None:
+        wanted = query.strip()
+        if not wanted:
+            return None
+        lowered = wanted.lower()
+        slug = store_bot_slug(wanted)
+        bots = telegram_bots()
+        for bot in bots:
+            if str(bot.get("id") or "").strip().lower() == lowered:
+                return bot
+            if store_bot_slug(str(bot.get("name") or "")) == slug:
+                return bot
+            if store_bot_slug(str(agent_bot(bot).get("command") or "")) == slug:
+                return bot
+        for bot in bots:
+            name = str(bot.get("name") or "").lower()
+            bot_id = str(bot.get("id") or "").lower()
+            if lowered in name or lowered in bot_id:
+                return bot
+        return None
+
+    def find_telegram_group(query: str) -> dict[str, Any] | None:
+        wanted = query.strip()
+        if not wanted:
+            return None
+        lowered = wanted.lower()
+        slug = store_bot_slug(wanted)
+        groups = load_agent_groups()
+        for group in groups:
+            if str(group.get("id") or "").lower() == lowered:
+                return group
+            if store_bot_slug(str(group.get("name") or "")) == slug:
+                return group
+        for group in groups:
+            name = str(group.get("name") or "").lower()
+            if lowered in name or lowered in str(group.get("id") or "").lower():
+                return group
+        return None
+
+    def agent_has_telegram(agent: dict[str, Any]) -> bool:
+        group = telegram_selected_group()
+        if group is not None:
+            agent_id = agent.get("id")
+            if isinstance(agent_id, str) and agent_id.strip():
+                members = group.get("memberIds")
+                if isinstance(members, list):
+                    return agent_id.strip() in members
+            name = agent.get("name")
+            if isinstance(name, str) and name.strip():
+                slug = store_bot_slug(name)
+                return any(
+                    store_bot_slug(str(member.get("name") or "")) == slug
+                    for member in telegram_group_members(group)
+                )
+            return False
+        selected = telegram_agent()
+        if not selected:
+            return False
+        agent_id = agent.get("id")
+        if isinstance(agent_id, str) and agent_id.strip():
+            return agent_id.strip() == selected.get("id")
+        name = agent.get("name")
+        if isinstance(name, str) and name.strip():
+            return store_bot_slug(name) == store_bot_slug(
+                str(selected.get("name") or "")
+            )
+        return False
+
+    def effective_bot_model(bot: dict[str, Any]) -> str:
+        return str(_bot_agent(bot).get("model") or "").strip()
+
+    def bot_model_choices(bot: dict[str, Any]) -> list[str]:
+        current = effective_bot_model(bot)
+        backend_id = str(bot.get("cli") or "codex")
+        models: list[str] = [current] if current else []
+        discovered: list[str] = []
+        try:
+            discovered = get_cli_backend(backend_id).available_models()
+        except Exception:
+            discovered = []
+        for item in (*discovered, *_BOT_MODEL_DEFAULTS.get(backend_id, ())):
+            if isinstance(item, str) and item.strip() and item not in models:
+                models.append(item)
+        if not models:
+            models = [str(settings.upstream_model)]
+        return models
+
+    def apply_bot_model(bot: dict[str, Any], model: str) -> dict[str, Any]:
+        agent_id = str(bot.get("id") or "").strip()
+        value = str(model).strip()
+        if not agent_id:
+            raise ValueError("The bot has no agent id.")
+        if not value:
+            raise ValueError("Model must not be empty.")
+        current = next(
+            (item for item in agents.list() if item.get("id") == agent_id),
+            None,
+        )
+        if current is None and agent_id == DEFAULT_AGENT["id"]:
+            current = {**DEFAULT_AGENT}
+        patch: dict[str, Any] = {"model": value}
+        if current is not None:
+            patch["bot"] = {**agent_bot(current), "model": value}
+        return agents.update(agent_id, patch)
+
+    def resolve_computer_target(query: str) -> str | None:
+        lowered = " ".join(query.strip().lower().replace("_", " ").split())
+        if not lowered:
+            return None
+        target = _COMPUTER_TARGET_ALIASES.get(lowered)
+        if target is not None:
+            return target
+        for value, label in COMPUTER_TARGET_CHOICES:
+            if lowered == label.lower() or lowered == value:
+                return value
+        return None
+
+    def apply_bot_computer(bot: dict[str, Any], target: str) -> dict[str, Any]:
+        agent_id = str(bot.get("id") or "").strip()
+        if not agent_id:
+            raise ValueError("The bot has no agent id.")
+        if target not in {value for value, _ in COMPUTER_TARGET_CHOICES}:
+            raise ValueError(f"Unknown computer target: {target}")
+        return agents.update(agent_id, {"computerTarget": target})
+
+    def computer_target_label(target: str) -> str:
+        return dict(COMPUTER_TARGET_CHOICES).get(target, target)
+
+    def telegram_chat_id(message: dict[str, Any]) -> str:
+        chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
+        value = chat.get("id")
+        return str(value).strip() if value is not None else ""
+
+    TELEGRAM_BUTTON_TEXT_LIMIT = 28
+
+    def telegram_picker_stores() -> dict[str, dict[str, dict[str, Any]]]:
+        return {
+            "bot": telegram_pending_bot_picks,
+            "group": telegram_pending_group_picks,
+            "model": telegram_pending_model_picks,
+            "computer": telegram_pending_computer_picks,
+        }
+
+    def telegram_approval_keyboard() -> dict[str, Any]:
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "✅ Approve", "callback_data": "approve"},
+                    {"text": "🚫 Decline", "callback_data": "decline"},
+                ]
+            ]
+        }
+
+    def telegram_picker_keyboard(
+        kind: str, state: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        entries, page, total = picker_page_entries(state)
+        rows: list[list[dict[str, str]]] = []
+        for index, (_, label) in enumerate(entries, 1):
+            text = str(label).replace(" — current", " ✓")
+            if len(text) > TELEGRAM_BUTTON_TEXT_LIMIT:
+                text = text[: TELEGRAM_BUTTON_TEXT_LIMIT - 1].rstrip() + "…"
+            rows.append(
+                [
+                    {
+                        "text": f"{index}. {text}",
+                        "callback_data": f"pick:{kind}:{index}",
+                    }
+                ]
+            )
+        nav: list[dict[str, str]] = []
+        if page > 0:
+            nav.append({"text": "◀ Prev", "callback_data": f"page:{kind}:prev"})
+        if page < total - 1:
+            nav.append({"text": "Next ▶", "callback_data": f"page:{kind}:next"})
+        if nav:
+            rows.append(nav)
+        return {"inline_keyboard": rows} if rows else None
+
+    def clear_telegram_picks(chat_id: str) -> None:
+        if not chat_id:
+            return
+        for store in telegram_picker_stores().values():
+            store.pop(chat_id, None)
+        pending_for_chat = telegram_pending_approvals.pop(chat_id, None)
+        if pending_for_chat:
+            permission_id = str(pending_for_chat.get("permission_id") or "")
+            approvals.resolve(permission_id, False)
+            telegram_pending_permissions.pop(permission_id, None)
+
+    async def select_telegram_bot(target: dict[str, Any]) -> str:
+        target_id = str(target.get("id") or "").strip()
+        os.environ["MEMO_TELEGRAM_AGENT_ID"] = target_id
+        await asyncio.to_thread(write_telegram_agent_file, target_id)
+        return target_id
+
+    async def select_telegram_group(target: dict[str, Any]) -> str:
+        group_id = str(target.get("id") or "").strip()
+        selection = f"group:{group_id}"
+        os.environ["MEMO_TELEGRAM_AGENT_ID"] = selection
+        await asyncio.to_thread(write_telegram_agent_file, selection)
+        return f"group.{group_id}"
+
+    async def send_telegram_message(
+        message: dict[str, Any],
+        text: str,
+        *,
+        status: str,
+        agent_id: str | None = None,
+        sync_desktop: bool = True,
+        reply_markup: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        chat_id = telegram_chat_id(message)
+        if not chat_id:
+            return None
+        log = logging.getLogger("memo.telegram")
+        sent: dict[str, Any] = {}
+        try:
+            chunks = split_telegram_text(text)
+            message_id = message.get("message_id")
+            reply_to = (
+                message_id
+                if isinstance(message_id, int) and not isinstance(message_id, bool)
+                else None
+            )
+            for index, chunk in enumerate(chunks):
+                sent = await asyncio.to_thread(
+                    telegram_tool.client.send_message,
+                    chat_id=chat_id,
+                    text=chunk,
+                    reply_to_message_id=reply_to if index == 0 else None,
+                    reply_markup=reply_markup if index == 0 else None,
+                )
+        except TelegramError as exc:
+            log.warning(
+                "Could not send Telegram %s message for %s: %s",
+                status,
+                message.get("message_id"),
+                exc,
+            )
+            return None
+        if sync_desktop:
+            target_agent = agent_id or telegram_active_scope()
+            await asyncio.to_thread(
+                telegram_chat.sync_outgoing,
+                target_agent,
+                message,
+                text,
+                sent if isinstance(sent, dict) else None,
+            )
+        return sent if isinstance(sent, dict) else {}
+
+    async def run_telegram_turn(
+        bot: dict[str, Any],
+        message: dict[str, Any],
+        text: str,
+        group: dict[str, Any] | None = None,
+    ) -> None:
+        log = logging.getLogger("memo.telegram")
+        chat_id = telegram_chat_id(message)
+        message_id = str(message.get("message_id") or "")
+        if group is not None:
+            group_id = str(group.get("id") or "").strip()
+            bot_id = (
+                f"group.{group_id}" if group_id else str(bot.get("id") or "")
+            )
+            members = telegram_group_members(group)
+        else:
+            bot_id = str(bot.get("id") or "")
+            members = [bot] if bot else []
+        turn_id = f"telegram-turn-{uuid.uuid4().hex}"
+        turn_parts: list[dict[str, Any]] = [
+            {"type": "reasoning", "text": "Thinking"}
+        ]
+
+        async def sync_turn(*, running: bool = True) -> None:
+            await asyncio.to_thread(
+                telegram_chat.sync_assistant_turn,
+                agent_id=bot_id,
+                message=message,
+                turn_id=turn_id,
+                parts=[dict(part) for part in turn_parts],
+                running=running,
+            )
+
+        await sync_turn()
+        await send_telegram_message(
+            message,
+            "📚: Thinking",
+            status="thinking",
+            agent_id=bot_id,
+            sync_desktop=False,
+        )
+        tool_names: dict[str, str] = {}
+        reply = ""
+        turn_permissions: set[str] = set()
+        try:
+            if not members:
+                error_text = "⚠️: No bots from this group are available."
+                turn_parts.append({"type": "text", "text": error_text})
+                await sync_turn(running=False)
+                await send_telegram_message(
+                    message,
+                    error_text,
+                    status="error",
+                    agent_id=bot_id,
+                    sync_desktop=False,
+                )
+                return
+            combined_replies: list[str] = []
+            transcript = ""
+            group_name = (
+                str(group.get("name") or "Agent group")
+                if group is not None
+                else ""
+            )
+            for member in members:
+                member_name = str(
+                    member.get("name") or member.get("id") or "Agent"
+                )
+                instructions = bot_prompt(member)
+                if group is not None:
+                    context_lines = [
+                        (
+                            f'You are collaborating in the agent group "{group_name}". '
+                            f"Respond as {member_name}, from your own role and "
+                            "expertise. Address useful points from the other "
+                            "agents and do not impersonate them."
+                        ),
+                        (
+                            f"Earlier agent replies in this turn:\n{transcript}"
+                            if transcript
+                            else "You are the first agent to respond this turn."
+                        ),
+                    ]
+                    instructions += "\n\n" + "\n\n".join(context_lines)
+                instructions += (
+                    "\n\nYou may use emojis in your replies when they fit."
+                )
+                payload = {
+                    "model": settings.model_alias,
+                    "instructions": instructions,
+                    "input": [
+                        {
+                            "role": "user",
+                            "content": (
+                                "A person sent this Telegram message to your "
+                                "Telegram agent. Write only the reply text to send "
+                                "back.\n\n" + text
+                            ),
+                        }
+                    ],
+                    "memo_agent": {
+                        **_bot_agent(member),
+                        "computerTarget": str(
+                            member.get("computerTarget") or "host"
+                        ),
+                    },
+                }
+                member_deltas: list[str] = []
+                member_reply = ""
+                stream = await start_response(
+                    payload,
+                    allow_browser=True,
+                    allow_computer=True,
+                    interactive_permissions=True,
+                    allow_tools=True,
+                )
+                events = (
+                    stream.events() if hasattr(stream, "events") else stream
+                )
+                async for event in events:
+                    if not isinstance(event, dict):
+                        continue
+                    event_type = event.get("type")
+                    if event_type == "response.output_text.delta":
+                        delta = event.get("delta")
+                        if isinstance(delta, str):
+                            member_deltas.append(delta)
+                    elif event_type == "memo.tool_call.started":
+                        call = event.get("tool_call")
+                        if isinstance(call, dict):
+                            call_id = call.get("id")
+                            name = call.get("name")
+                            if isinstance(call_id, str) and isinstance(name, str):
+                                tool_names[call_id] = name
+                                arguments = call.get("arguments")
+                                if not isinstance(arguments, dict):
+                                    arguments = {}
+                                turn_parts.append(
+                                    {
+                                        "type": "tool-call",
+                                        "toolCallId": call_id,
+                                        "toolName": name,
+                                        "args": arguments,
+                                        "argsText": json.dumps(arguments),
+                                    }
+                                )
+                                await sync_turn()
+                    elif event_type == "memo.tool_call.completed":
+                        call = event.get("tool_call")
+                        if isinstance(call, dict):
+                            call_id = str(call.get("id") or "")
+                            name = call.get("name")
+                            if not isinstance(name, str) or not name:
+                                name = tool_names.get(call_id, "tool")
+                            raw_result = call.get("result")
+                            if isinstance(raw_result, dict):
+                                desktop_result = {
+                                    key: value
+                                    for key, value in raw_result.items()
+                                    if key
+                                    not in {
+                                        "image_url",
+                                        "image_width",
+                                        "image_height",
+                                    }
+                                }
+                            else:
+                                desktop_result = raw_result
+                            is_error = call.get("is_error")
+                            part = next(
+                                (
+                                    item
+                                    for item in turn_parts
+                                    if item.get("type") == "tool-call"
+                                    and item.get("toolCallId") == call_id
+                                ),
+                                None,
+                            )
+                            if part is not None:
+                                part["result"] = desktop_result
+                                part["isError"] = bool(is_error)
+                                await sync_turn()
+                            pending_approval = (
+                                telegram_pending_approvals.get(chat_id)
+                                if chat_id
+                                else None
+                            )
+                            if pending_approval and pending_approval.get(
+                                "permission_id"
+                            ) not in approvals.pending_ids:
+                                telegram_pending_approvals.pop(chat_id, None)
+                                telegram_pending_permissions.pop(
+                                    str(
+                                        pending_approval.get("permission_id")
+                                        or ""
+                                    ),
+                                    None,
+                                )
+                            await send_telegram_message(
+                                message,
+                                f"🔧: Tool used {name}",
+                                status="tool",
+                                agent_id=bot_id,
+                                sync_desktop=False,
+                            )
+                    elif event_type == "memo.permission.requested":
+                        permission = event.get("permission")
+                        if isinstance(permission, dict):
+                            permission_id = permission.get("id")
+                            call_id = str(permission.get("tool_call_id") or "")
+                            tool_name = tool_names.get(call_id, "tool")
+                            if isinstance(permission_id, str) and permission_id:
+                                turn_permissions.add(permission_id)
+                                telegram_pending_permissions[permission_id] = {
+                                    **permission,
+                                    "id": permission_id,
+                                    "tool": tool_name,
+                                }
+                                prompt = (
+                                    "🔐 Say approve to approve tool: "
+                                    f"{tool_name} or decline to disapprove the tool."
+                                )
+                                if chat_id:
+                                    telegram_pending_approvals[chat_id] = {
+                                        "permission_id": permission_id,
+                                        "tool": tool_name,
+                                        "prompt": prompt,
+                                        "bot_id": bot_id,
+                                    }
+                                await send_telegram_message(
+                                    message,
+                                    prompt,
+                                    status="approval",
+                                    agent_id=bot_id,
+                                    sync_desktop=False,
+                                    reply_markup=telegram_approval_keyboard(),
+                                )
+                    elif event_type == "response.completed":
+                        response = event.get("response")
+                        if isinstance(response, dict):
+                            member_reply = photon_reply_text(
+                                response, member_deltas
+                            )
+                member_reply = member_reply.strip()
+                if not member_reply:
+                    continue
+                if group is not None:
+                    combined_replies.append(
+                        f"// {member_name}\n{member_reply}"
+                    )
+                    transcript += f"{member_name}: {member_reply}\n\n"
+                else:
+                    combined_replies.append(member_reply)
+            reply = "\n\n".join(combined_replies).strip()
+        except asyncio.CancelledError:
+            turn_parts.append({"type": "text", "text": "🛑: Stopped."})
+            try:
+                await sync_turn(running=False)
+            except Exception:
+                pass
+            raise
+        except Exception as exc:
+            log.exception("Telegram turn failed for %s", message.get("message_id"))
+            detail = str(exc).strip() or type(exc).__name__
+            if len(detail) > 400:
+                detail = detail[:400].rstrip() + "…"
+            error_text = (
+                "⚠️: Something went wrong while working on your message.\n"
+                f"Reason: {type(exc).__name__}: {detail}"
+            )
+            turn_parts.append({"type": "text", "text": error_text})
+            await sync_turn(running=False)
+            await send_telegram_message(
+                message,
+                error_text,
+                status="error",
+                agent_id=bot_id,
+                sync_desktop=False,
+            )
+            return
+        finally:
+            if chat_id:
+                pending = telegram_pending_approvals.get(chat_id)
+                if pending and pending.get("permission_id") in turn_permissions:
+                    telegram_pending_approvals.pop(chat_id, None)
+                if telegram_chat_tasks.get(chat_id) is asyncio.current_task():
+                    telegram_chat_tasks.pop(chat_id, None)
+            for permission_id in turn_permissions:
+                telegram_pending_permissions.pop(permission_id, None)
+            telegram_reply_counters.pop(message_id, None)
+        if reply:
+            turn_parts.append({"type": "text", "text": reply})
+        await sync_turn(running=False)
+        if not reply:
+            log.warning(
+                "Telegram agent returned no text for %s.", message.get("message_id")
+            )
+            return
+        sent = await send_telegram_message(
+            message,
+            reply,
+            status="reply",
+            agent_id=bot_id,
+            sync_desktop=False,
+        )
+        if sent:
+            log.info(
+                "Sent Telegram reply %s to %s.",
+                sent.get("message_id"),
+                message.get("message_id"),
+            )
+
+    async def handle_telegram_callback(
+        callback: dict[str, Any]
+    ) -> None:
+        log = logging.getLogger("memo.telegram")
+        client = telegram_tool.client
+        callback_message = (
+            callback.get("message")
+            if isinstance(callback.get("message"), dict)
+            else {}
+        )
+        chat_id = telegram_chat_id(callback_message) if callback_message else ""
+        message_id = callback_message.get("message_id")
+        callback_id = callback.get("id")
+        data = callback.get("data") if isinstance(callback.get("data"), str) else ""
+
+        async def answer(text: str = "") -> None:
+            if isinstance(callback_id, str) and callback_id:
+                try:
+                    await asyncio.to_thread(
+                        client.answer_callback_query, callback_id, text or None
+                    )
+                except Exception as exc:
+                    log.warning("Could not answer Telegram callback: %s", exc)
+
+        if not chat_id or not isinstance(message_id, int):
+            await answer("This button is no longer active.")
+            return
+
+        async def edit(
+            text: str, markup: dict[str, Any] | None = None
+        ) -> None:
+            try:
+                await asyncio.to_thread(
+                    client.edit_message_text,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                    text=text,
+                    reply_markup=markup,
+                )
+            except Exception as exc:
+                log.warning("Could not edit Telegram message: %s", exc)
+                try:
+                    await asyncio.to_thread(
+                        client.send_message,
+                        chat_id=chat_id,
+                        text=text,
+                        reply_markup=markup,
+                    )
+                except Exception:
+                    pass
+
+        if data in {"approve", "decline"}:
+            pending = telegram_pending_approvals.get(chat_id)
+            if pending is None:
+                await answer("That approval is no longer active.")
+                await edit(
+                    "⚠️: That approval is no longer active. Send your request again.",
+                    {"inline_keyboard": []},
+                )
+                return
+            allowed = data == "approve"
+            permission_id = str(pending.get("permission_id") or "")
+            tool_name = str(pending.get("tool") or "tool")
+            telegram_pending_approvals.pop(chat_id, None)
+            telegram_pending_permissions.pop(permission_id, None)
+            if approvals.resolve(permission_id, allowed):
+                if allowed:
+                    reply_text = f"✅: Approved tool: {tool_name}"
+                    await answer("Approved")
+                else:
+                    reply_text = f"🚫: Declined tool: {tool_name}"
+                    await answer("Declined")
+            else:
+                reply_text = (
+                    "⚠️: That approval is no longer active. Send your request again."
+                )
+                await answer("That approval is no longer active.")
+            await edit(reply_text, {"inline_keyboard": []})
+            return
+
+        if data.startswith("page:") or data.startswith("pick:"):
+            parts = data.split(":")
+            kind = parts[1] if len(parts) > 1 else ""
+            state = telegram_picker_stores().get(kind, {}).get(chat_id)
+            if state is None:
+                await answer("This list is no longer active.")
+                await edit(
+                    "⚠️: This list is no longer active. Send the command again.",
+                    {"inline_keyboard": []},
+                )
+                return
+            if data.startswith("page:"):
+                direction = parts[2] if len(parts) > 2 else ""
+                if direction not in {"next", "prev"}:
+                    await answer()
+                    return
+                picker_page_command(state, direction)
+                _, page_text = render_picker_page(state)
+                await answer()
+                await edit(page_text, telegram_picker_keyboard(kind, state))
+                return
+            raw_index = parts[2] if len(parts) > 2 else ""
+            chosen_id = picker_choice(state, raw_index)
+            if chosen_id is None:
+                await answer("Please pick a valid item.")
+                return
+            try:
+                if kind == "bot":
+                    target = next(
+                        (
+                            item
+                            for item in telegram_bots()
+                            if item.get("id") == chosen_id
+                        ),
+                        None,
+                    )
+                    if target is None:
+                        raise ValueError("That bot is no longer available.")
+                    await select_telegram_bot(target)
+                    clear_telegram_picks(chat_id)
+                    reply_text = (
+                        "✅: Telegram now uses "
+                        f"{target.get('name') or target.get('id')}."
+                    )
+                elif kind == "group":
+                    target_group = next(
+                        (
+                            group
+                            for group in load_agent_groups()
+                            if group.get("id") == chosen_id
+                        ),
+                        None,
+                    )
+                    if target_group is None:
+                        raise ValueError("That group is no longer available.")
+                    await select_telegram_group(target_group)
+                    clear_telegram_picks(chat_id)
+                    reply_text = (
+                        "✅: Telegram now uses the group "
+                        f"{target_group.get('name') or target_group.get('id')}."
+                    )
+                elif kind == "model":
+                    current_bot = telegram_agent()
+                    if not current_bot:
+                        raise ValueError("No bot is selected.")
+                    await asyncio.to_thread(
+                        apply_bot_model, current_bot, chosen_id
+                    )
+                    clear_telegram_picks(chat_id)
+                    reply_text = (
+                        f"✅: Telegram now uses the model {chosen_id}."
+                    )
+                elif kind == "computer":
+                    current_bot = telegram_agent()
+                    if not current_bot:
+                        raise ValueError("No bot is selected.")
+                    await asyncio.to_thread(
+                        apply_bot_computer, current_bot, chosen_id
+                    )
+                    clear_telegram_picks(chat_id)
+                    reply_text = (
+                        "✅: Telegram now uses the computer "
+                        f"{computer_target_label(chosen_id)}."
+                    )
+                else:
+                    raise ValueError("Unknown picker.")
+            except (ValueError, KeyError) as exc:
+                await answer("Could not change the setting.")
+                await edit(
+                    f"⚠️: {exc}", telegram_picker_keyboard(kind, state)
+                )
+                return
+            await answer("Saved")
+            await edit(reply_text, {"inline_keyboard": []})
+            return
+
+        await answer("Unknown button.")
+
+    async def handle_telegram_event(update: dict[str, Any]) -> None:
+        if not isinstance(update, dict):
+            return
+        callback = update.get("callback_query")
+        if isinstance(callback, dict):
+            log = logging.getLogger("memo.telegram")
+            allowed_entries = telegram_allowed_entries()
+            if allowed_entries and not telegram_sender_is_allowed(
+                update, allowed_entries
+            ):
+                log.info(
+                    "Telegram button skipped: sender is not in the allowed list."
+                )
+                return
+            await handle_telegram_callback(callback)
+            return
+        message = update.get("message")
+        if not isinstance(message, dict):
+            return
+        text = telegram_incoming_text(update)
+        if text is None:
+            return
+        log = logging.getLogger("memo.telegram")
+        allowed_entries = telegram_allowed_entries()
+        if allowed_entries and not telegram_sender_is_allowed(update, allowed_entries):
+            log.info(
+                "Telegram message skipped: sender is not in the allowed list."
+            )
+            return
+        chat_id = telegram_chat_id(message)
+        pending = telegram_pending_approvals.get(chat_id) if chat_id else None
+        command_text = text.strip()
+        command = ""
+        if command_text.startswith("/"):
+            command = command_text.split(maxsplit=1)[0].lower()
+            if "@" in command:
+                command = command.split("@", 1)[0]
+        active_bot_id = str(
+            (pending or {}).get("bot_id") or telegram_active_scope() or ""
+        )
+
+        async def reply_command(
+            reply: str, *, reply_markup: dict[str, Any] | None = None
+        ) -> None:
+            if active_bot_id:
+                await asyncio.to_thread(
+                    telegram_chat.sync_incoming, active_bot_id, message, text
+                )
+            await send_telegram_message(
+                message,
+                reply,
+                status="command",
+                agent_id=active_bot_id,
+                sync_desktop=bool(active_bot_id),
+                reply_markup=reply_markup,
+            )
+
+        def clear_pending_picks() -> None:
+            if not chat_id:
+                return
+            telegram_pending_bot_picks.pop(chat_id, None)
+            telegram_pending_group_picks.pop(chat_id, None)
+            telegram_pending_model_picks.pop(chat_id, None)
+            telegram_pending_computer_picks.pop(chat_id, None)
+            pending_for_chat = telegram_pending_approvals.pop(chat_id, None)
+            if pending_for_chat:
+                permission_id = str(
+                    pending_for_chat.get("permission_id") or ""
+                )
+                approvals.resolve(permission_id, False)
+                telegram_pending_permissions.pop(permission_id, None)
+
+        async def switch_bot(target: dict[str, Any]) -> None:
+            nonlocal active_bot_id
+            target_id = str(target.get("id") or "").strip()
+            os.environ["MEMO_TELEGRAM_AGENT_ID"] = target_id
+            await asyncio.to_thread(write_telegram_agent_file, target_id)
+            active_bot_id = target_id
+            clear_pending_picks()
+
+        async def switch_group(target: dict[str, Any]) -> None:
+            nonlocal active_bot_id
+            group_id = str(target.get("id") or "").strip()
+            selection = f"group:{group_id}"
+            os.environ["MEMO_TELEGRAM_AGENT_ID"] = selection
+            await asyncio.to_thread(write_telegram_agent_file, selection)
+            active_bot_id = f"group.{group_id}"
+            clear_pending_picks()
+
+        if command in {"/help", "/commands"}:
+            await reply_command(
+                "✨ Telegram commands:\n"
+                "/help — show this list\n"
+                "/status — show the Telegram bot and settings\n"
+                "/bot — list bots and pick one by number\n"
+                "/group — list groups and pick one by number\n"
+                "/model — list models and pick one, or /model <name>\n"
+                "/computer — pick the computer to use\n"
+                "/approve — approve the waiting tool\n"
+                "/decline — decline the waiting tool\n"
+                "/stop — stop the current task\n"
+                "Lists with pages: send next or prev."
+            )
+            return
+        if command == "/bot":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            if not query:
+                current_bot = telegram_agent()
+                current_id = (
+                    ""
+                    if telegram_selected_group() is not None
+                    else str(current_bot.get("id") or "")
+                )
+                bots = telegram_bots()
+                pick_ids: list[str] = []
+                pick_labels: list[str] = []
+                for item in bots:
+                    item_id = str(item.get("id") or "").strip()
+                    if not item_id:
+                        continue
+                    item_name = str(item.get("name") or item_id)
+                    command_name = str(agent_bot(item).get("command") or "")
+                    suffix = f" (/{command_name})" if command_name else ""
+                    marker = " — current" if item_id == current_id else ""
+                    pick_ids.append(item_id)
+                    pick_labels.append(f"{item_name}{suffix}{marker}")
+                if not pick_ids:
+                    await reply_command("🤷: No bots are available.")
+                    return
+                clear_pending_picks()
+                state = picker_state(
+                    "🤖 Pick a Telegram bot:", pick_ids, pick_labels
+                )
+                if chat_id:
+                    telegram_pending_bot_picks[chat_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("bot", state),
+                )
+                return
+            target = find_telegram_bot(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No bot matches \"{query}\". Send /bot to see the list."
+                )
+                return
+            await switch_bot(target)
+            await reply_command(
+                f"✅: Telegram now uses {target.get('name') or target.get('id')}."
+            )
+            return
+        if command == "/group":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            if not query:
+                groups = load_agent_groups()
+                if not groups:
+                    await reply_command("🤷: No groups available.")
+                    return
+                current_group = telegram_selected_group()
+                current_group_id = (
+                    str(current_group.get("id") or "")
+                    if current_group is not None
+                    else ""
+                )
+                group_pick_ids: list[str] = []
+                group_pick_labels: list[str] = []
+                for group in groups:
+                    group_id = str(group.get("id") or "").strip()
+                    if not group_id:
+                        continue
+                    group_name = str(group.get("name") or group_id)
+                    member_count = len(telegram_group_members(group))
+                    marker = (
+                        " — current"
+                        if group_id == current_group_id
+                        else ""
+                    )
+                    group_pick_ids.append(group_id)
+                    group_pick_labels.append(
+                        f"{group_name} ({member_count} bots){marker}"
+                    )
+                if not group_pick_ids:
+                    await reply_command("🤷: No groups available.")
+                    return
+                clear_pending_picks()
+                state = picker_state(
+                    "👥 Pick a Telegram group:",
+                    group_pick_ids,
+                    group_pick_labels,
+                )
+                if chat_id:
+                    telegram_pending_group_picks[chat_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("group", state),
+                )
+                return
+            target_group = find_telegram_group(query)
+            if target_group is None:
+                await reply_command(
+                    f"❓ No group matches \"{query}\". Send /group to see the list."
+                )
+                return
+            await switch_group(target_group)
+            await reply_command(
+                "✅: Telegram now uses the group "
+                f"{target_group.get('name') or target_group.get('id')}."
+            )
+            return
+        if command == "/model":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_model = effective_bot_model(current_bot)
+            choices = await asyncio.to_thread(bot_model_choices, current_bot)
+            if not query:
+                pick_labels = [
+                    f"{item}{' — current' if item == current_model else ''}"
+                    for item in choices
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "🧠 Pick a Telegram model:",
+                    choices,
+                    pick_labels,
+                    note="Or send /model <name>. Lists with pages: send next or prev.",
+                )
+                if chat_id:
+                    telegram_pending_model_picks[chat_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("model", state),
+                )
+                return
+            lowered = query.lower()
+            match = next(
+                (item for item in choices if item.lower() == lowered), None
+            )
+            if match is None:
+                partial = [item for item in choices if lowered in item.lower()]
+                if len(partial) == 1:
+                    match = partial[0]
+            chosen = match or (query if " " not in query else None)
+            if not chosen:
+                await reply_command(
+                    f"❓ No model matches \"{query}\". Send /model to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(apply_bot_model, current_bot, chosen)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the model: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(f"✅: Telegram now uses the model {chosen}.")
+            return
+        if command == "/computer":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_target = str(current_bot.get("computerTarget") or "host")
+            if not query:
+                pick_ids = [value for value, _ in COMPUTER_TARGET_CHOICES]
+                pick_labels = [
+                    f"{label}{' — current' if value == current_target else ''}"
+                    for value, label in COMPUTER_TARGET_CHOICES
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "💻 Pick a Telegram computer:", pick_ids, pick_labels
+                )
+                if chat_id:
+                    telegram_pending_computer_picks[chat_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("computer", state),
+                )
+                return
+            target = resolve_computer_target(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No computer matches \"{query}\". Send /computer to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(apply_bot_computer, current_bot, target)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the computer: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Telegram now uses the computer "
+                f"{computer_target_label(target)}."
+            )
+            return
+        if command == "/status":
+            group = telegram_selected_group()
+            bot = telegram_agent()
+            allowed = telegram_allowed_entries()
+            listening = (
+                telegram_stream_task is not None
+                and not telegram_stream_task.done()
+            )
+            bot_name = str(bot.get("name") or "").strip()
+            if group is not None:
+                target_line = (
+                    f"Group: {group.get('name') or group.get('id')}"
+                )
+            else:
+                target_line = f"Bot: {bot_name or 'none selected'}"
+            model_line = effective_bot_model(bot) if bot else "none"
+            computer_line = computer_target_label(
+                str(bot.get("computerTarget") or "host") if bot else "host"
+            )
+            await reply_command(
+                "📡 Telegram status\n"
+                f"{target_line}\n"
+                f"Model: {model_line}\n"
+                f"Computer: {computer_line}\n"
+                f"Allowed senders: {len(allowed) if allowed else 'everyone'}\n"
+                f"Listening: {'yes' if listening else 'no'}\n"
+                "Change it in Memo Settings → API keys, or with /bot, /group, /model, or /computer."
+            )
+            return
+        if command == "/stop":
+            running = telegram_chat_tasks.get(chat_id) if chat_id else None
+            if running is not None and not running.done():
+                running.cancel()
+                await reply_command("🛑: Stopped the current task.")
+            else:
+                await reply_command("🤷: Nothing is running right now.")
+            return
+        if command in {"/approve", "/decline"} and pending is None:
+            await reply_command("🤷: No approval is waiting right now.")
+            return
+        if command and pending is None:
+            await reply_command(
+                f"❓ Unknown command: {command}\nSend /help to see the commands."
+            )
+            return
+        bot_state = (
+            telegram_pending_bot_picks.get(chat_id)
+            if chat_id and not command
+            else None
+        )
+        if bot_state is not None:
+            if picker_page_command(bot_state, text):
+                _, page_text = render_picker_page(bot_state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("bot", bot_state),
+                )
+                return
+            chosen_id = picker_choice(bot_state, text)
+            target = (
+                next(
+                    (
+                        item
+                        for item in telegram_bots()
+                        if item.get("id") == chosen_id
+                    ),
+                    None,
+                )
+                if chosen_id
+                else None
+            )
+            if target is None:
+                _, page_text = render_picker_page(bot_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            await switch_bot(target)
+            await reply_command(
+                f"✅: Telegram now uses {target.get('name') or target.get('id')}."
+            )
+            return
+        group_state = (
+            telegram_pending_group_picks.get(chat_id)
+            if chat_id and not command
+            else None
+        )
+        if group_state is not None:
+            if picker_page_command(group_state, text):
+                _, page_text = render_picker_page(group_state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("group", group_state),
+                )
+                return
+            chosen_group_id = picker_choice(group_state, text)
+            target_group = (
+                next(
+                    (
+                        group
+                        for group in load_agent_groups()
+                        if group.get("id") == chosen_group_id
+                    ),
+                    None,
+                )
+                if chosen_group_id
+                else None
+            )
+            if target_group is None:
+                _, page_text = render_picker_page(group_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            await switch_group(target_group)
+            await reply_command(
+                "✅: Telegram now uses the group "
+                f"{target_group.get('name') or target_group.get('id')}."
+            )
+            return
+        model_state = (
+            telegram_pending_model_picks.get(chat_id)
+            if chat_id and not command
+            else None
+        )
+        if model_state is not None:
+            if picker_page_command(model_state, text):
+                _, page_text = render_picker_page(model_state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard("model", model_state),
+                )
+                return
+            chosen_model = picker_choice(model_state, text)
+            if chosen_model is None:
+                _, page_text = render_picker_page(model_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(apply_bot_model, current_bot, chosen_model)
+            except (ValueError, KeyError) as exc:
+                await reply_command(f"⚠️: Could not change the model: {exc}")
+                return
+            clear_pending_picks()
+            await reply_command(
+                f"✅: Telegram now uses the model {chosen_model}."
+            )
+            return
+        computer_state = (
+            telegram_pending_computer_picks.get(chat_id)
+            if chat_id and not command
+            else None
+        )
+        if computer_state is not None:
+            if picker_page_command(computer_state, text):
+                _, page_text = render_picker_page(computer_state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard(
+                        "computer", computer_state
+                    ),
+                )
+                return
+            chosen_target = picker_choice(computer_state, text)
+            if chosen_target is None:
+                _, page_text = render_picker_page(computer_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_computer, current_bot, chosen_target
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the computer: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Telegram now uses the computer "
+                f"{computer_target_label(chosen_target)}."
+            )
+            return
+        if pending is not None:
+            bot_id = active_bot_id
+            await asyncio.to_thread(
+                telegram_chat.sync_incoming, bot_id, message, text
+            )
+            answer = text.strip().lower().lstrip("/")
+            if answer in {"approve", "decline"}:
+                permission_id = str(pending.get("permission_id") or "")
+                allowed = answer == "approve"
+                telegram_pending_approvals.pop(chat_id, None)
+                telegram_pending_permissions.pop(permission_id, None)
+                if approvals.resolve(permission_id, allowed):
+                    tool_name = str(pending.get("tool") or "tool")
+                    if allowed:
+                        await send_telegram_message(
+                            message,
+                            f"✅: Approved tool: {tool_name}",
+                            status="approval-result",
+                            agent_id=bot_id,
+                            sync_desktop=False,
+                        )
+                    else:
+                        await send_telegram_message(
+                            message,
+                            f"🚫: Declined tool: {tool_name}",
+                            status="approval-result",
+                            agent_id=bot_id,
+                            sync_desktop=False,
+                        )
+                else:
+                    await send_telegram_message(
+                        message,
+                        "⚠️: That approval is no longer active. Send your request again.",
+                        status="approval-expired",
+                        agent_id=bot_id,
+                        sync_desktop=False,
+                    )
+            else:
+                prompt = str(
+                    pending.get("prompt")
+                    or "Say approve to approve the tool or decline to disapprove the tool."
+                )
+                await send_telegram_message(
+                    message,
+                    f"⚠️ Please reply with exactly approve or decline.\n{prompt}",
+                    status="approval-retry",
+                    agent_id=bot_id,
+                    sync_desktop=False,
+                    reply_markup=telegram_approval_keyboard(),
+                )
+            return
+        group = telegram_selected_group()
+        bot = telegram_agent()
+        if group is None and not bot:
+            log.info("Telegram message skipped: no bot is selected for Telegram.")
+            return
+        bot_id = telegram_active_scope()
+        await asyncio.to_thread(telegram_chat.sync_incoming, bot_id, message, text)
+        task = asyncio.create_task(
+            run_telegram_turn(bot, message, text, group=group),
+            name="memo-telegram-turn",
+        )
+        telegram_tasks.add(task)
+        task.add_done_callback(telegram_tasks.discard)
+        if chat_id:
+            telegram_chat_tasks[chat_id] = task
+
+    async def stop_telegram_stream() -> None:
+        nonlocal telegram_stream_task
+        task = telegram_stream_task
+        telegram_stream_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+
+    def ensure_telegram_stream() -> None:
+        nonlocal telegram_stream_task
+        if (
+            not telegram_tool.configured
+            or os.environ.get("MEMO_TELEGRAM_ENABLED", "1") == "0"
+        ):
+            return
+        if telegram_stream_task is None or telegram_stream_task.done():
+            telegram_stream_task = asyncio.create_task(
+                TelegramEventStream(
+                    telegram_tool.client, handle_telegram_event
+                ).run(),
+                name="memo-telegram-events",
             )
 
     @asynccontextmanager
@@ -422,11 +3182,50 @@ def create_app(
             == "1"
         ):
             warmup_task = asyncio.create_task(warm_speech_models())
+        browser_setup_task: asyncio.Task[None] | None = None
+
+        async def prepare_browser_tool() -> None:
+            try:
+                await asyncio.to_thread(ensure_agent_browser)
+            except Exception:
+                logging.getLogger("memo.browser").warning(
+                    "Background browser setup failed.", exc_info=True
+                )
+
+        if (
+            os.environ.get("MEMO_BROWSER_AUTO_INSTALL", "0") == "1"
+            and os.environ.get("MEMO_BROWSER_ENABLED", "1") != "0"
+        ):
+            browser_setup_task = asyncio.create_task(prepare_browser_tool())
+        ensure_photon_stream()
+        ensure_telegram_stream()
         try:
             yield
         finally:
+            if browser_setup_task is not None and not browser_setup_task.done():
+                browser_setup_task.cancel()
             if warmup_task is not None and not warmup_task.done():
                 warmup_task.cancel()
+            await stop_photon_stream()
+            await stop_telegram_stream()
+            for task in list(photon_tasks):
+                task.cancel()
+            for task in list(telegram_tasks):
+                task.cancel()
+            if photon_tasks:
+                await asyncio.gather(*photon_tasks, return_exceptions=True)
+            if telegram_tasks:
+                await asyncio.gather(*telegram_tasks, return_exceptions=True)
+            photon_pending_approvals.clear()
+            photon_pending_bot_picks.clear()
+            photon_pending_group_picks.clear()
+            photon_pending_permissions.clear()
+            photon_space_tasks.clear()
+            telegram_pending_approvals.clear()
+            telegram_pending_bot_picks.clear()
+            telegram_pending_group_picks.clear()
+            telegram_pending_permissions.clear()
+            telegram_chat_tasks.clear()
             cancel_speech_release()
             await release_owned_speech_models()
             await close_http_client()
@@ -807,6 +3606,189 @@ def create_app(
     async def composio_status() -> dict[str, bool]:
         return {"configured": composio.configured}
 
+    def photon_allowed_entries() -> list[str]:
+        return normalize_allowlist(os.environ.get("MEMO_PHOTON_ALLOWED", ""))
+
+    @app.get("/v1/photon/status")
+    async def photon_status() -> dict[str, Any]:
+        selected = photon_agent()
+        return {
+            "configured": photon_tool.configured,
+            "agent_id": selected.get("id"),
+            "allowed": photon_allowed_entries(),
+            "listening": photon_stream_task is not None
+            and not photon_stream_task.done(),
+        }
+
+    @app.get("/v1/photon/permissions")
+    async def photon_permissions() -> dict[str, Any]:
+        return {
+            "data": [
+                dict(permission)
+                for permission in photon_pending_permissions.values()
+            ]
+        }
+
+    @app.post("/v1/photon/config")
+    async def photon_config(request: Request) -> dict[str, Any]:
+        payload = await _read_payload(request)
+        for field, env_name in (
+            ("project_id", "PHOTON_PROJECT_ID"),
+            ("api_key", "PHOTON_API_KEY"),
+            ("agent_id", "MEMO_PHOTON_AGENT_ID"),
+        ):
+            value = payload.get(field)
+            if isinstance(value, str):
+                os.environ[env_name] = value.strip()
+        if "agent_id" in payload and isinstance(payload.get("agent_id"), str):
+            write_photon_agent_file(payload["agent_id"].strip())
+        if "allowed" in payload:
+            os.environ["MEMO_PHOTON_ALLOWED"] = json.dumps(
+                normalize_allowlist(payload.get("allowed"))
+            )
+        await stop_photon_stream()
+        ensure_photon_stream()
+        selected = photon_agent()
+        return {
+            "configured": photon_tool.configured,
+            "agent_id": selected.get("id"),
+            "allowed": photon_allowed_entries(),
+            "listening": photon_stream_task is not None
+            and not photon_stream_task.done(),
+        }
+
+    @app.get("/v1/photon/messages")
+    async def photon_messages(
+        direction: str | None = None,
+        page_size: int | None = None,
+    ) -> dict[str, Any]:
+        if not photon_tool.configured:
+            raise HTTPException(
+                status_code=503, detail="Photon is not configured."
+            )
+        try:
+            return await asyncio.to_thread(
+                photon_tool.client.list_messages,
+                direction=direction,
+                page_size=max(1, min(page_size, 200)) if page_size else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/v1/photon/messages", status_code=202)
+    async def photon_send_message(request: Request) -> dict[str, Any]:
+        payload = await _read_payload(request)
+        if not photon_tool.configured:
+            raise HTTPException(
+                status_code=503, detail="Photon is not configured."
+            )
+        space_id = payload.get("space_id")
+        sender_id = payload.get("sender_id")
+        text = payload.get("text")
+        if not isinstance(space_id, str) or not space_id.strip():
+            raise HTTPException(status_code=422, detail="space_id is required.")
+        if not isinstance(sender_id, str) or not sender_id.strip():
+            raise HTTPException(status_code=422, detail="sender_id is required.")
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(status_code=422, detail="text is required.")
+        format_value = payload.get("format", "plain")
+        if not isinstance(format_value, str) or not format_value.strip():
+            format_value = "plain"
+        parent_message_id = payload.get("parent_message_id")
+        try:
+            return await asyncio.to_thread(
+                photon_tool.client.send_message,
+                space_id=space_id,
+                sender_id=sender_id,
+                text=text,
+                format=format_value.strip(),
+                idempotency_key=payload.get("idempotency_key")
+                if isinstance(payload.get("idempotency_key"), str)
+                else None,
+                parent_message_id=parent_message_id
+                if isinstance(parent_message_id, str)
+                else None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    def telegram_allowed_entries() -> list[str]:
+        return normalize_telegram_allowlist(
+            os.environ.get("MEMO_TELEGRAM_ALLOWED", "")
+        )
+
+    def telegram_status_payload() -> dict[str, Any]:
+        selected = telegram_agent()
+        return {
+            "configured": telegram_tool.configured,
+            "agent_id": selected.get("id"),
+            "allowed": telegram_allowed_entries(),
+            "listening": telegram_stream_task is not None
+            and not telegram_stream_task.done(),
+        }
+
+    @app.get("/v1/telegram/status")
+    async def telegram_status() -> dict[str, Any]:
+        return telegram_status_payload()
+
+    @app.get("/v1/telegram/permissions")
+    async def telegram_permissions() -> dict[str, Any]:
+        return {
+            "data": [
+                dict(permission)
+                for permission in telegram_pending_permissions.values()
+            ]
+        }
+
+    @app.post("/v1/telegram/config")
+    async def telegram_config(request: Request) -> dict[str, Any]:
+        payload = await _read_payload(request)
+        for field, env_name in (
+            ("token", "TELEGRAM_BOT_TOKEN"),
+            ("agent_id", "MEMO_TELEGRAM_AGENT_ID"),
+        ):
+            value = payload.get(field)
+            if isinstance(value, str):
+                os.environ[env_name] = value.strip()
+        if "agent_id" in payload and isinstance(payload.get("agent_id"), str):
+            write_telegram_agent_file(payload["agent_id"].strip())
+        if "allowed" in payload:
+            os.environ["MEMO_TELEGRAM_ALLOWED"] = json.dumps(
+                normalize_telegram_allowlist(payload.get("allowed"))
+            )
+        await stop_telegram_stream()
+        ensure_telegram_stream()
+        return telegram_status_payload()
+
+    @app.post("/v1/telegram/messages", status_code=202)
+    async def telegram_send_message_route(request: Request) -> dict[str, Any]:
+        payload = await _read_payload(request)
+        if not telegram_tool.configured:
+            raise HTTPException(
+                status_code=503, detail="Telegram is not configured."
+            )
+        chat_id = payload.get("chat_id")
+        text = payload.get("text")
+        if not isinstance(chat_id, (str, int)) or isinstance(chat_id, bool) or not str(chat_id).strip():
+            raise HTTPException(status_code=422, detail="chat_id is required.")
+        if not isinstance(text, str) or not text.strip():
+            raise HTTPException(status_code=422, detail="text is required.")
+        try:
+            sent = await asyncio.to_thread(
+                telegram_tool.client.send_message,
+                chat_id=chat_id,
+                text=text,
+            )
+            return sent
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     @app.get("/v1/desktop/preview")
     async def desktop_preview(
         request: Request, target: str = "local_vm"
@@ -914,6 +3896,46 @@ def create_app(
             except Exception as exc:
                 raise HTTPException(
                     status_code=502, detail=f"Browser tool failed: {exc}"
+                ) from exc
+            return {"result": result}
+
+        if tool in getattr(photon_tool, "names", set()):
+            if not photon_tool.configured:
+                raise HTTPException(
+                    status_code=503, detail="Photon is not configured."
+                )
+            if not agent_has_photon(agent):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Photon is not enabled for this bot.",
+                )
+            try:
+                result = await photon_tool.execute(tool, arguments)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502, detail=f"Photon tool failed: {exc}"
+                ) from exc
+            return {"result": result}
+
+        if tool in getattr(telegram_tool, "names", set()):
+            if not telegram_tool.configured:
+                raise HTTPException(
+                    status_code=503, detail="Telegram is not configured."
+                )
+            if not agent_has_telegram(agent):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Telegram is not enabled for this bot.",
+                )
+            try:
+                result = await telegram_tool.execute(tool, arguments)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=502, detail=f"Telegram tool failed: {exc}"
                 ) from exc
             return {"result": result}
 
@@ -1563,6 +4585,7 @@ def create_app(
             bot.get("model") or ""
         ).strip()
         return {
+            "id": bot.get("id"),
             "cli": str(bot.get("cli") or "codex"),
             "model": model or settings.upstream_model,
             "name": str(bot.get("name") or "").strip(),

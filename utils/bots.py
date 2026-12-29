@@ -52,6 +52,7 @@ def default_bot_config(agent_name: str = "memo") -> dict[str, Any]:
         "allowedMcpServers": [],
         "model": "",
         "exposeApi": False,
+        "photon": False,
     }
 
 
@@ -92,6 +93,9 @@ def normalize_bot_config(
     expose = value.get("exposeApi")
     if isinstance(expose, bool):
         config["exposeApi"] = expose
+    photon = value.get("photon")
+    if isinstance(photon, bool):
+        config["photon"] = photon
     return config
 
 

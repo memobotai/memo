@@ -31,7 +31,12 @@ declare global {
             composioEnabled: boolean;
             composioUserId: string;
             composioToolkits: readonly string[];
-            computerTarget: "host" | "local_vm" | "vps";
+            computerTarget:
+              | "auto"
+              | "host"
+              | "local_vm"
+              | "vps"
+              | "browser";
             allowedTools?: readonly string[];
             permissionMode: "full_access" | "approve_for_me" | "always_ask";
             thinkingMode?: "off" | "low" | "medium" | "high";
@@ -86,6 +91,7 @@ declare global {
       onPermissionRequest(
         onRequest: (request: PermissionRequest) => void,
       ): () => void;
+      onPermissionResolved(onResolved: (id: unknown) => void): () => void;
       respondPermission(response: { id: string; allowed: boolean }): void;
       restartGateway(): Promise<void>;
       virtualDesktop: {
@@ -158,6 +164,20 @@ declare global {
       setComposioKey(key: string): Promise<{ saved: true }>;
       getGeminiKeyStatus(): Promise<{ hasKey: boolean }>;
       setGeminiKey(key: string): Promise<{ saved: true }>;
+      getPhotonIdStatus(): Promise<{ hasKey: boolean }>;
+      setPhotonId(projectId: string): Promise<{ saved: true }>;
+      getPhotonKeyStatus(): Promise<{ hasKey: boolean }>;
+      setPhotonKey(key: string): Promise<{ saved: true }>;
+      getPhotonBot(): Promise<{ botId: string }>;
+      setPhotonBot(botId: string): Promise<{ saved: true }>;
+      getPhotonAllowed(): Promise<{ entries: string[] }>;
+      setPhotonAllowed(entries: string[]): Promise<{ saved: true }>;
+      getTelegramTokenStatus(): Promise<{ hasKey: boolean }>;
+      setTelegramToken(token: string): Promise<{ saved: true }>;
+      getTelegramBot(): Promise<{ botId: string }>;
+      setTelegramBot(botId: string): Promise<{ saved: true }>;
+      getTelegramAllowed(): Promise<{ entries: string[] }>;
+      setTelegramAllowed(entries: string[]): Promise<{ saved: true }>;
       callMemoTool(request: {
         tool: string;
         arguments: Record<string, unknown>;
@@ -260,7 +280,12 @@ declare global {
     composioEnabled: boolean;
     composioUserId: string;
     composioToolkits: readonly string[];
-    computerTarget: "host" | "local_vm" | "vps";
+    computerTarget:
+      | "auto"
+      | "host"
+      | "local_vm"
+      | "vps"
+      | "browser";
     isChiefOfStaff?: boolean;
     bot?: Record<string, unknown>;
   };

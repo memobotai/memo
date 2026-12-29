@@ -814,9 +814,11 @@ export default function AgentScreen() {
               <View style={styles.chips}>
                 {(
                   [
+                    { id: "auto", label: "Auto" },
                     { id: "host", label: "This computer" },
                     { id: "local_vm", label: "Local VM" },
                     { id: "vps", label: "VPS" },
+                    { id: "browser", label: "Browser" },
                   ] as const
                 ).map((target) => {
                   const selected = computerTarget === target.id;

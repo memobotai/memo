@@ -32,6 +32,12 @@ function ensureListening() {
     requests = [...requests, incoming];
     notify();
   });
+  window.desktopApi.onPermissionResolved?.((id) => {
+    if (typeof id !== "string") return;
+    if (!requests.some((request) => request.id === id)) return;
+    requests = requests.filter((request) => request.id !== id);
+    notify();
+  });
 }
 
 function subscribe(listener: () => void) {

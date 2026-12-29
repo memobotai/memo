@@ -92,6 +92,12 @@ contextBridge.exposeInMainWorld("desktopApi", {
     ipcRenderer.on("permission:request", listener);
     return () => ipcRenderer.removeListener("permission:request", listener);
   },
+  onPermissionResolved: (onResolved: (id: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, id: unknown) =>
+      onResolved(id);
+    ipcRenderer.on("permission:resolved", listener);
+    return () => ipcRenderer.removeListener("permission:resolved", listener);
+  },
   respondPermission: (response: { id: string; allowed: boolean }) =>
     ipcRenderer.send("permission:respond", response),
   getGatewayStatus: () => ipcRenderer.invoke("gateway:status"),
@@ -149,6 +155,24 @@ contextBridge.exposeInMainWorld("desktopApi", {
   setComposioKey: (key: string) => ipcRenderer.invoke("composio:set-key", key),
   getGeminiKeyStatus: () => ipcRenderer.invoke("gemini:key-status"),
   setGeminiKey: (key: string) => ipcRenderer.invoke("gemini:set-key", key),
+  getPhotonIdStatus: () => ipcRenderer.invoke("photon:id-status"),
+  setPhotonId: (projectId: string) => ipcRenderer.invoke("photon:set-id", projectId),
+  getPhotonKeyStatus: () => ipcRenderer.invoke("photon:key-status"),
+  setPhotonKey: (key: string) => ipcRenderer.invoke("photon:set-key", key),
+  getPhotonBot: () => ipcRenderer.invoke("photon:bot-status"),
+  setPhotonBot: (botId: string) => ipcRenderer.invoke("photon:set-bot", botId),
+  getPhotonAllowed: () => ipcRenderer.invoke("photon:allowed-status"),
+  setPhotonAllowed: (entries: string[]) =>
+    ipcRenderer.invoke("photon:set-allowed", entries),
+  getTelegramTokenStatus: () => ipcRenderer.invoke("telegram:token-status"),
+  setTelegramToken: (token: string) =>
+    ipcRenderer.invoke("telegram:set-token", token),
+  getTelegramBot: () => ipcRenderer.invoke("telegram:bot-status"),
+  setTelegramBot: (botId: string) =>
+    ipcRenderer.invoke("telegram:set-bot", botId),
+  getTelegramAllowed: () => ipcRenderer.invoke("telegram:allowed-status"),
+  setTelegramAllowed: (entries: string[]) =>
+    ipcRenderer.invoke("telegram:set-allowed", entries),
   callMemoTool: (request: {
     tool: string;
     arguments: Record<string, unknown>;

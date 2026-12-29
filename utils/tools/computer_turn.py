@@ -104,6 +104,8 @@ async def agent_tool_events(
     *,
     browser_tool: BrowserUseTool | None = None,
     computer_tool: ComputerSandboxTool | None = None,
+    photon_tool: Any | None = None,
+    telegram_tool: Any | None = None,
     permission_broker: PermissionBroker | None = None,
     permission_mode: str = "always_ask",
 ) -> AsyncIterator[dict[str, Any]]:
@@ -113,8 +115,15 @@ async def agent_tool_events(
     one_time_approval = has_one_time_computer_approval(payload.get("input"))
     desktop_names = getattr(computer_tool, "desktop_names", set())
     computer_names = getattr(computer_tool, "names", set())
+    photon_names = getattr(photon_tool, "names", set())
+    telegram_names = getattr(telegram_tool, "names", set())
     browser_name = getattr(browser_tool, "name", "browse_web")
-    names = {*computer_names, *({browser_name} if browser_tool is not None else set())}
+    names = {
+        *computer_names,
+        *({browser_name} if browser_tool is not None else set()),
+        *photon_names,
+        *telegram_names,
+    }
     definitions: list[dict[str, Any]] = []
     if browser_tool is not None:
         definition = browser_tool.function_definition
@@ -126,6 +135,10 @@ async def agent_tool_events(
         )
     if computer_tool is not None:
         definitions.extend(computer_tool.responses_definitions)
+    if photon_tool is not None:
+        definitions.extend(getattr(photon_tool, "responses_definitions", []))
+    if telegram_tool is not None:
+        definitions.extend(getattr(telegram_tool, "responses_definitions", []))
     desktop_session_granted = False
     next_payload = {
         **payload,
@@ -239,7 +252,11 @@ async def agent_tool_events(
                 }
             else:
                 try:
-                    if name == browser_name and browser_tool is not None:
+                    if name in photon_names and photon_tool is not None:
+                        result = await photon_tool.execute(name, arguments)
+                    elif name in telegram_names and telegram_tool is not None:
+                        result = await telegram_tool.execute(name, arguments)
+                    elif name == browser_name and browser_tool is not None:
                         result = await browser_tool.execute(arguments)
                     elif computer_tool is None:
                         result = {"ok": False, "error": "Computer tools are disabled."}

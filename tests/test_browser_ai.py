@@ -1,8 +1,15 @@
+from __future__ import annotations
+
+import json
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import ANY, AsyncMock, patch
 
-from utils.browser.llm import MemoChatModel
-from utils.browser.main import _direct_url, _duckduckgo_request, _headless_for_task
+from utils.browser.main import (
+    _headless_for_task,
+    _run_loop,
+    _validate_command,
+    ensure_agent_browser,
+)
 from utils.gateway.browser import detect_browser_task, run_browser_tool_turn
 from utils.tools.browser import BrowserUseTool
 
@@ -15,20 +22,14 @@ class FakeStream:
         return self.response
 
 
-class FakeSDK:
-    def __init__(self, initial: dict, final: dict):
-        self.initial = initial
-        self.final = FakeStream(final)
-        self.completion_payloads: list[dict] = []
-        self.stream_payloads: list[dict] = []
+class SequenceSDK:
+    def __init__(self, replies: list[dict]):
+        self.replies = list(replies)
+        self.payloads: list[dict] = []
 
-    async def completion(self, payload: dict) -> dict:
-        self.completion_payloads.append(payload)
-        return self.initial
-
-    async def completion_stream(self, payload: dict) -> FakeStream:
-        self.stream_payloads.append(payload)
-        return self.final
+    async def responses(self, payload: dict) -> FakeStream:
+        self.payloads.append(json.loads(json.dumps(payload)))
+        return FakeStream(self.replies.pop(0))
 
 
 class BrowserIntentTests(TestCase):
@@ -76,25 +77,75 @@ class BrowserIntentTests(TestCase):
         with patch.dict("os.environ", {"MEMO_BROWSER_HEADLESS": "false"}, clear=True):
             self.assertFalse(_headless_for_task("Visit example.com"))
 
-    def test_extracts_duckduckgo_query_and_result_count(self) -> None:
+
+class BrowserCommandValidationTests(TestCase):
+    def test_accepts_core_agent_browser_commands(self) -> None:
         self.assertEqual(
-            _duckduckgo_request(
-                "Hey search on duck duck go for hello and give me first 5 results"
-            ),
-            ("hello", 5),
+            _validate_command(["open", "https://example.com"]),
+            ["open", "https://example.com"],
         )
+        self.assertEqual(_validate_command(["snapshot", "-i"]), ["snapshot", "-i"])
         self.assertEqual(
-            _duckduckgo_request("Search DuckDuckGo for Python asyncio"),
-            ("Python asyncio", 5),
+            _validate_command(["fill", "@e2", "--", "--json"]),
+            ["fill", "@e2", "--", "--json"],
         )
 
-    def test_unwraps_duckduckgo_redirect_urls(self) -> None:
-        self.assertEqual(
-            _direct_url(
-                "http://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fdocs"
+    def test_rejects_unsupported_commands_and_global_overrides(self) -> None:
+        for args in (
+            [],
+            ["close"],
+            ["plugin", "list"],
+            ["chat", "do something"],
+            ["open", "--session", "other", "https://example.com"],
+            ["open", "--config=/tmp/config.json", "https://example.com"],
+            ["open", "--headed", "https://example.com"],
+        ):
+            with self.subTest(args=args):
+                with self.assertRaises(ValueError):
+                    _validate_command(args)
+
+
+class BrowserInstallTests(TestCase):
+    def test_installs_agent_browser_and_chrome_when_missing(self) -> None:
+        binary = "/tmp/memo-tools/bin/agent-browser"
+        with (
+            patch(
+                "utils.browser.main._agent_browser_binary",
+                side_effect=[RuntimeError("missing"), binary],
             ),
-            "https://example.com/docs",
+            patch("utils.browser.main._binary_from_prefix", return_value=binary),
+            patch("utils.browser.main._chrome_installed", return_value=False),
+            patch("utils.browser.main._CHROME_READY", False),
+            patch("utils.browser.main.shutil.which", return_value="/usr/bin/npm"),
+            patch("utils.browser.main._run_install_step") as run_step,
+            patch("utils.browser.main._memo_tools_prefix") as prefix,
+        ):
+            prefix.return_value.mkdir.return_value = None
+            result = ensure_agent_browser()
+
+        self.assertEqual(result, binary)
+        self.assertEqual(run_step.call_count, 2)
+        install_argv = run_step.call_args_list[0].args[0]
+        self.assertIn("npm", install_argv[0])
+        self.assertIn("agent-browser", install_argv)
+        self.assertEqual(
+            run_step.call_args_list[1].args[0],
+            [binary, "install"],
         )
+
+    def test_skips_install_when_binary_and_chrome_exist(self) -> None:
+        with (
+            patch(
+                "utils.browser.main._agent_browser_binary",
+                return_value="/usr/local/bin/agent-browser",
+            ),
+            patch("utils.browser.main._chrome_installed", return_value=True),
+            patch("utils.browser.main._run_install_step") as run_step,
+        ):
+            result = ensure_agent_browser()
+
+        self.assertEqual(result, "/usr/local/bin/agent-browser")
+        run_step.assert_not_called()
 
 
 class BrowserToolSchemaTests(TestCase):
@@ -105,27 +156,83 @@ class BrowserToolSchemaTests(TestCase):
         self.assertIn("task", definition["function"]["parameters"]["properties"])
 
 
-class BrowserModelTests(IsolatedAsyncioTestCase):
-    async def test_uses_in_process_sdk_without_local_gateway(self) -> None:
-        stream = AsyncMock()
-        stream.completed_response.return_value = {
-            "status": "completed",
-            "output_text": "done",
-            "usage": {
-                "input_tokens": 2,
-                "output_tokens": 1,
-                "total_tokens": 3,
-            },
-        }
-        sdk = AsyncMock()
-        sdk.responses.return_value = stream
-        model = MemoChatModel("codex", sdk=sdk)
+class BrowserAgentLoopTests(IsolatedAsyncioTestCase):
+    async def test_runs_agent_browser_command_and_returns_final_answer(self) -> None:
+        sdk = SequenceSDK(
+            [
+                {
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "browser_command",
+                            "arguments": json.dumps(
+                                {"args": ["open", "https://example.com"]}
+                            ),
+                        }
+                    ]
+                },
+                {"output_text": "The page title is Example Domain."},
+            ]
+        )
+        runner = AsyncMock(
+            return_value={
+                "ok": True,
+                "command": ["open", "https://example.com"],
+                "output": '{"success":true}',
+                "url": "https://example.com/",
+            }
+        )
 
-        result = await model.ainvoke([], None)
+        result, urls = await _run_loop(
+            "Open example.com",
+            headed=False,
+            model="chatgpt/gpt-5.6-luna",
+            sdk=sdk,
+            command_runner=runner,
+            max_steps=3,
+        )
 
-        self.assertEqual(result.completion, "done")
-        self.assertTrue(model.model.startswith("chatgpt/"))
-        sdk.responses.assert_awaited_once_with({"input": []})
+        self.assertEqual(result, "The page title is Example Domain.")
+        self.assertEqual(urls, ["https://example.com/"])
+        runner.assert_awaited_once()
+        self.assertEqual(runner.await_args.args[0], ["open", "https://example.com"])
+        second_payload = sdk.payloads[1]
+        self.assertEqual(
+            second_payload["tools"][0]["name"],
+            "browser_command",
+        )
+        tool_output = second_payload["input"][-1]
+        self.assertEqual(tool_output["type"], "function_call_output")
+        self.assertIn('"ok":true', tool_output["output"])
+
+    async def test_step_limit_raises(self) -> None:
+        sdk = SequenceSDK(
+            [
+                {
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "browser_command",
+                            "arguments": json.dumps({"args": ["snapshot", "-i"]}),
+                        }
+                    ]
+                }
+            ]
+        )
+        runner = AsyncMock(
+            return_value={"ok": True, "command": ["snapshot", "-i"], "output": "{}"}
+        )
+        with self.assertRaisesRegex(RuntimeError, "step limit"):
+            await _run_loop(
+                "Open example.com",
+                headed=False,
+                model="chatgpt/gpt-5.6-luna",
+                sdk=sdk,
+                command_runner=runner,
+                max_steps=1,
+            )
 
 
 class BrowserToolExecutionTests(IsolatedAsyncioTestCase):
@@ -150,10 +257,9 @@ class BrowserToolExecutionTests(IsolatedAsyncioTestCase):
 class BrowserAIToolTests(IsolatedAsyncioTestCase):
     async def test_executes_exact_authorized_task_and_returns_followup(self) -> None:
         authorized_task = "Use the browser to visit example.com"
-        sdk = FakeSDK(
-            {},
-            {"output_text": "Example Domain is available."},
-        )
+        sdk = AsyncMock()
+        sdk.completion_payloads = []
+        sdk.stream_payloads = []
         tool = AsyncMock()
         tool.name = "browse_web"
         tool.function_definition = {

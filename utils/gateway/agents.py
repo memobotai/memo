@@ -244,8 +244,16 @@ class AgentStore:
         computer_target = value.get("computerTarget", "host")
         if computer_target == "virtual":
             computer_target = "local_vm"
-        if computer_target not in {"host", "local_vm", "vps"}:
-            raise ValueError("Agent computerTarget must be host, local_vm, or vps")
+        if computer_target not in {
+            "auto",
+            "host",
+            "local_vm",
+            "vps",
+            "browser",
+        }:
+            raise ValueError(
+                "Agent computerTarget must be auto, host, local_vm, vps, or browser"
+            )
         result["computerTarget"] = computer_target
         raw_avatar_url = value.get("avatarUrl")
         if raw_avatar_url is not None:
@@ -304,6 +312,14 @@ class AgentStore:
                     {**item, "isChiefOfStaff": False}
                     for item in self._agents
                 ]
+            if agent["bot"].get("photon") is True:
+                self._agents = [
+                    {
+                        **item,
+                        "bot": {**item.get("bot", {}), "photon": False},
+                    }
+                    for item in self._agents
+                ]
             self._agents.append(agent)
             self._save()
         return dict(agent)
@@ -339,6 +355,16 @@ class AgentStore:
             if updated["isChiefOfStaff"]:
                 self._agents = [
                     {**item, "isChiefOfStaff": False}
+                    if item["id"] != agent_id
+                    else item
+                    for item in self._agents
+                ]
+            if updated["bot"].get("photon") is True:
+                self._agents = [
+                    {
+                        **item,
+                        "bot": {**item.get("bot", {}), "photon": False},
+                    }
                     if item["id"] != agent_id
                     else item
                     for item in self._agents

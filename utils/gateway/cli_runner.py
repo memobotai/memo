@@ -1047,6 +1047,7 @@ class CLISDK:
                 stderr=asyncio.subprocess.PIPE,
                 env=env,
                 cwd=str(workspace) if workspace is not None else None,
+                limit=32 * 1024 * 1024,
             )
         except OSError as exc:
             if channel_id is not None:
