@@ -24,7 +24,7 @@ export type ToolStatus =
   | "denied";
 
 export type ChatMessage = { id: string } & (
-  | { kind: "user" | "assistant" | "error" | "info"; text: string }
+  | { kind: "user" | "assistant" | "error" | "info"; text: string; meta?: string }
   | {
       kind: "tool";
       name: string;
@@ -36,7 +36,7 @@ export type ChatMessage = { id: string } & (
 
 export type SidebarEntry = {
   key: string;
-  bot: Bot | null;
+  bot: Bot;
   name: string;
   subtitle: string;
   dim?: boolean;
@@ -47,14 +47,7 @@ export function visibleSidebarEntries(
   search: string,
 ): SidebarEntry[] {
   const query = search.trim().toLocaleLowerCase();
-  const entries: SidebarEntry[] = [
-    {
-      key: "memo",
-      bot: null,
-      name: "Memo",
-      subtitle: "default assistant",
-    },
-  ];
+  const entries: SidebarEntry[] = [];
   for (const bot of bots) {
     if (
       query &&

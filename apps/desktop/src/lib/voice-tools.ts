@@ -35,9 +35,7 @@ export function buildVoiceAgentConfig(agent: AgentProfile): VoiceAgentConfig {
     model: agent.model,
     composioEnabled:
       botSettings.allowedTools.includes("integrations") &&
-      (botUsesExistingApps
-        ? agent.composioEnabled
-        : botComposioApps.length > 0),
+      (botUsesExistingApps || botComposioApps.length > 0),
     composioUserId: agent.composioUserId,
     composioToolkits: botComposioApps,
     computerTarget: agent.computerTarget,
@@ -113,16 +111,17 @@ export function buildVoiceToolDeclarations(
     declarations.push({
       name: "browse_web",
       description:
-        "Use Memo's browser to visit a website, navigate pages, click, type, and collect information for a quick web task or lookup.",
+        "Use Memo's browser shown in Memo's browser tab, one command per call. Pass args like [\"open\", \"https://example.com\"], then [\"snapshot\", \"-i\"] to list refs, then [\"click\", \"@e2\"], [\"fill\", \"@e3\", \"text\"], [\"read\"], or [\"get\", \"text\", \"#id\"].",
       parametersJsonSchema: {
         type: "object",
         properties: {
-          task: {
-            type: "string",
-            description: "The complete web task to perform.",
+          args: {
+            type: "array",
+            items: { type: "string" },
+            description: "The browser command and its arguments.",
           },
         },
-        required: ["task"],
+        required: ["args"],
         additionalProperties: false,
       },
     });

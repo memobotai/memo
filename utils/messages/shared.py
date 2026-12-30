@@ -194,6 +194,44 @@ def _assistant_turn_message(
     }
 
 
+class ConversationThreadStore:
+    """Keep a per-conversation thread ID so a chat can start new threads."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def _read(self) -> dict[str, str]:
+        try:
+            parsed = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        return {
+            key: value
+            for key, value in parsed.items()
+            if isinstance(key, str) and isinstance(value, str) and value
+        }
+
+    def suffix(self, base_key: str) -> str:
+        thread_id = self._read().get(base_key)
+        return f":thread-{thread_id}" if thread_id else ""
+
+    def reset(self, base_key: str) -> str:
+        thread_id = uuid.uuid4().hex[:12]
+        values = self._read()
+        values[base_key] = thread_id
+        temporary = self.path.with_suffix(f"{self.path.suffix}.tmp")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary.write_text(json.dumps(values), encoding="utf-8")
+            temporary.replace(self.path)
+        except OSError as exc:
+            log.warning("Could not save conversation thread: %s", exc)
+            return ""
+        return thread_id
+
+
 class ChatSyncBase:
     """Mirror provider conversations into Memo's desktop chat history."""
 

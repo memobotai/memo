@@ -3,6 +3,7 @@ import {
   BellIcon,
   CpuIcon,
   CrownIcon,
+  GlobeIcon,
   LoaderCircleIcon,
   MessagesSquareIcon,
   MonitorIcon,
@@ -26,10 +27,12 @@ import {
   ThreadListNew,
   ThreadListRoot,
 } from "@/components/thread-list";
+import { AgentBrowserPanel } from "@/components/in-app-browser";
 
 const ASSISTANT_TABS = [
   { id: "threads", label: "threads", Icon: MessagesSquareIcon },
   { id: "desktop", label: "desktop", Icon: MonitorIcon },
+  { id: "browser", label: "browser", Icon: GlobeIcon },
   { id: "model", label: "model", Icon: CpuIcon },
   { id: "mcp", label: "mcp", Icon: ServerIcon },
   { id: "reminders", label: "reminders", Icon: BellIcon },
@@ -42,7 +45,7 @@ function ThreadsTab() {
   const { agents, activeAgent, selectAgent } = useAgents();
   const { activeGroup, clearActiveGroup } = useAgentGroups();
   return (
-    <div className="grid max-h-[60vh] min-h-0 grid-cols-[168px_1fr]">
+    <div className="grid h-full min-h-0 grid-cols-[190px_1fr]">
       <div className="overflow-y-auto border-r border-border/60 p-2">
         <p className="px-2 py-1.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
           assistants
@@ -101,7 +104,7 @@ function ThreadsTab() {
 function DesktopTab() {
   const { activeAgent } = useAgents();
   return (
-    <div className="max-h-[60vh] overflow-y-auto p-3">
+    <div className="h-full overflow-y-auto p-3">
       <div className="grid gap-4">
         <AgentComputerSection agent={activeAgent} />
       </div>
@@ -109,9 +112,17 @@ function DesktopTab() {
   );
 }
 
+function BrowserTab() {
+  return (
+    <div className="h-full min-h-0">
+      <AgentBrowserPanel />
+    </div>
+  );
+}
+
 function ModelTab() {
   return (
-    <div className="flex h-[24rem] min-h-0">
+    <div className="flex h-full min-h-0">
       <ModelSidebarContent />
     </div>
   );
@@ -130,7 +141,7 @@ function McpTab() {
   };
 
   return (
-    <div className="grid max-h-[60vh] gap-3 overflow-y-auto p-3">
+    <div className="grid h-full min-h-0 content-start gap-3 overflow-y-auto p-3">
       <div className="flex items-start gap-2.5 rounded-2xl border border-border/60 bg-card/60 p-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
           <ServerIcon className="size-4" />
@@ -207,7 +218,7 @@ function McpTab() {
 function RemindersTab() {
   const { activeAgent } = useAgents();
   return (
-    <div className="max-h-[60vh] overflow-y-auto p-3">
+    <div className="h-full overflow-y-auto p-3">
       <AgentRoutines agent={activeAgent} />
     </div>
   );
@@ -215,7 +226,7 @@ function RemindersTab() {
 
 function ActivityTab() {
   return (
-    <div className="max-h-[60vh] overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <TaskActivityContent />
     </div>
   );
@@ -257,9 +268,10 @@ export function AssistantPanel({
           );
         })}
       </div>
-      <div role="tabpanel" className="min-h-0">
+      <div role="tabpanel" className="h-[min(74vh,44rem)] min-h-0">
         {tab === "threads" && <ThreadsTab />}
         {tab === "desktop" && <DesktopTab />}
+        {tab === "browser" && <BrowserTab />}
         {tab === "model" && <ModelTab />}
         {tab === "mcp" && <McpTab />}
         {tab === "reminders" && <RemindersTab />}

@@ -18,25 +18,6 @@ from utils.bots import (
 
 from .cli_backends import validate_agent_config
 
-DEFAULT_AGENT: dict[str, Any] = {
-    "id": "memo",
-    "name": "Memo",
-    "role": "General assistant",
-    "instructions": (
-        "You are Memo, a capable general assistant. Be concise, practical, "
-        "and transparent."
-    ),
-    "cli": "codex",
-    "model": "gpt-5.6-luna",
-    "color": "var(--primary)",
-    "composioEnabled": False,
-    "composioUserId": "",
-    "composioToolkits": [],
-    "computerTarget": "host",
-    "builtIn": True,
-    "bot": default_bot_config("Memo"),
-}
-
 CHIEF_OF_STAFF_AGENT: dict[str, Any] = {
     "id": "chief-of-staff",
     "name": "Chief of Staff",
@@ -172,7 +153,7 @@ class AgentStore:
                 None,
             )
             if agent is None:
-                model = bot_config["model"] or DEFAULT_AGENT["model"]
+                model = bot_config["model"] or "gpt-5.6-luna"
                 try:
                     agent = self.validate(
                         {
@@ -298,8 +279,6 @@ class AgentStore:
     def create(self, value: object) -> dict[str, Any]:
         agent = self.validate(value)
         with self._lock:
-            if agent["id"] == DEFAULT_AGENT["id"]:
-                raise ValueError("The reserved Memo profile cannot be created")
             existing = next(
                 (item for item in self._agents if item["id"] == agent["id"]), None
             )
@@ -325,8 +304,6 @@ class AgentStore:
         return dict(agent)
 
     def delete(self, agent_id: str) -> bool:
-        if agent_id == DEFAULT_AGENT["id"]:
-            raise ValueError("The built-in Memo agent cannot be deleted")
         with self._lock:
             remaining = [agent for agent in self._agents if agent["id"] != agent_id]
             if len(remaining) == len(self._agents):
@@ -342,13 +319,8 @@ class AgentStore:
             existing = next(
                 (item for item in self._agents if item["id"] == agent_id), None
             )
-            seeded = False
             if existing is None:
-                if agent_id == DEFAULT_AGENT["id"]:
-                    existing = dict(DEFAULT_AGENT)
-                    seeded = True
-                else:
-                    raise KeyError(agent_id)
+                raise KeyError(agent_id)
             updated = self.validate(
                 {**existing, **value, "id": agent_id}, require_id=True
             )
@@ -369,12 +341,9 @@ class AgentStore:
                     else item
                     for item in self._agents
                 ]
-            if seeded:
-                self._agents.append(updated)
-            else:
-                self._agents = [
-                    updated if item["id"] == agent_id else item
-                    for item in self._agents
-                ]
+            self._agents = [
+                updated if item["id"] == agent_id else item
+                for item in self._agents
+            ]
             self._save()
             return dict(updated)

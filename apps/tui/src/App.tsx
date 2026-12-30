@@ -5,12 +5,17 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Box, Text, useApp, useInput, useWindowSize } from "ink";
+import { execSync } from "node:child_process";
+import { homedir } from "node:os";
+import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/react";
+import { TextAttributes, type KeyEvent } from "@opentui/core";
 import {
   BOT_TOOL_IDS,
   agentToBot,
   botPrompt,
   CODEX_MODELS,
+  formatModelLabel,
+  inferCli,
   newBotConfig,
   PROVIDER_MODELS,
   findBot,
@@ -44,6 +49,17 @@ import { ModelPicker } from "./components/ModelPicker";
 import { Composer } from "./components/Composer";
 import { CompletionMenu } from "./components/CompletionMenu";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { HomeScreen } from "./components/HomeScreen";
+import {
+  CommandPalette,
+  type PaletteCommand,
+} from "./components/CommandPalette";
+import {
+  applyTheme,
+  THEME,
+  THEME_OPTIONS,
+  themeLabel,
+} from "./theme";
 import { loadSettings, saveSettings, type TuiSettings } from "./settings";
 import {
   commandCompletions,
@@ -61,7 +77,7 @@ const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 
 const IDLE = {
   face: ":P",
-  detail: "ready · tab bots · /help · /quit",
+  detail: "ready · ctrl+x l bots · /help · /quit",
 };
 
 const HELP = [
@@ -69,6 +85,7 @@ const HELP = [
   "  /bot set \"name\"  switch bot        /bot create   new bot",
   "  /bot \"name\"      switch bot        /bots         list bots",
   "  /model [name]      pick model        /setup        create a bot",
+  "  /theme [name]      switch theme      /voice        toggle voice mode",
   "  /apps [connect x]   manage app logins /login <app>  connect an app",
   "  /clear             clear chat        /status       show status",
   "  /retry             resend last       /quit         exit",
@@ -117,9 +134,17 @@ function toolError(call: Record<string, unknown>): string | undefined {
   return "tool call failed";
 }
 
+const DIM = TextAttributes.DIM;
+const isReturnKey = (key: KeyEvent) =>
+  key.name === "return" || key.name === "kpenter" || key.name === "linefeed";
+
 export default function App() {
-  const { exit } = useApp();
-  const { columns, rows } = useWindowSize();
+  const renderer = useRenderer();
+  const { width: columns, height: rows } = useTerminalDimensions();
+  const exit = useCallback(() => {
+    renderer.destroy();
+    void renderer.closed.then(() => process.exit(0));
+  }, [renderer]);
   const basePrompt = useRef(loadSystemPrompt()).current;
 
   const [bots, setBots] = useState<Bot[]>([]);
@@ -134,7 +159,8 @@ export default function App() {
   const [focus, setFocus] = useState<"composer" | "list" | "model">("composer");
   const [cursor, setCursor] = useState(0);
   const [model, setModel] = useState(() => loadModel());
-  const [modelCursor, setModelCursor] = useState(0);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [pendingPermission, setPendingPermission] =
     useState<PermissionRequest | null>(null);
   const [controlling, setControlling] = useState(false);
@@ -193,6 +219,25 @@ export default function App() {
   const lastPromptRef = useRef("");
   const focusRef = useRef(focus);
   focusRef.current = focus;
+  const chordRef = useRef(0);
+  const cwdLabel = useMemo(() => {
+    let path = process.cwd();
+    const home = homedir();
+    if (path === home || path.startsWith(`${home}/`)) {
+      path = `~${path.slice(home.length)}`;
+    }
+    try {
+      const branch = execSync("git rev-parse --abbrev-ref HEAD", {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      if (branch) return `${path}:${branch}`;
+    } catch {
+      // Not a git repository.
+    }
+    return path;
+  }, []);
 
   const entries = useMemo(
     () => visibleSidebarEntries(bots, search),
@@ -201,7 +246,25 @@ export default function App() {
 
   const [catalogModels, setCatalogModels] = useState<string[]>([]);
 
+  const activeBot =
+    bots.find(
+      (bot) =>
+        bot.enabled &&
+        bot.name.trim().toLocaleLowerCase() ===
+          (activeBotName ?? "").toLocaleLowerCase(),
+    ) ?? null;
+
   const modelOptions = useMemo(() => {
+    if (activeBot?.cli === "opencode") {
+      const opencodeModels = catalogModels.filter((id) =>
+        id.startsWith("opencode/"),
+      );
+      if (opencodeModels.length) {
+        return model && !opencodeModels.includes(model)
+          ? [model, ...opencodeModels]
+          : opencodeModels;
+      }
+    }
     const base =
       model &&
       !(CODEX_MODELS as readonly string[]).includes(model) &&
@@ -210,7 +273,7 @@ export default function App() {
         : [...CODEX_MODELS, ...PROVIDER_MODELS];
     const extra = catalogModels.filter((id) => !base.includes(id));
     return extra.length ? [...base, ...extra] : base;
-  }, [model, catalogModels]);
+  }, [activeBot?.cli, model, catalogModels]);
 
   useEffect(() => {
     setCursor((current) => Math.min(current, entries.length - 1));
@@ -228,14 +291,6 @@ export default function App() {
       return [];
     }
   }, []);
-
-  const activeBot =
-    bots.find(
-      (bot) =>
-        bot.enabled &&
-        bot.name.trim().toLocaleLowerCase() ===
-          (activeBotName ?? "").toLocaleLowerCase(),
-    ) ?? null;
 
   const instructions = activeBot
     ? botPrompt(activeBot)
@@ -255,8 +310,8 @@ export default function App() {
       : [];
 
   const agentConfig: AgentConfig = {
-    cli: "codex",
-    model: activeBot?.model || model,
+    cli: activeBot?.cli ?? inferCli(model),
+    model: model || activeBot?.model || "",
     allowedTools: allowedToolIds,
     permissionMode: activeBot?.permissionMode ?? "always_ask",
     allowedComposioTools: activeBot?.allowedComposioTools ?? ["*"],
@@ -293,7 +348,18 @@ export default function App() {
             if (cancelled) return;
             const next = agents.map(agentToBot);
             setBots(next);
-            if (!next.length) setSetupOpen(true);
+            if (!next.length) {
+              setSetupOpen(true);
+              return;
+            }
+            const initial =
+              next.find((bot) => bot.isChiefOfStaff) ??
+              next.find((bot) => bot.cli === "opencode") ??
+              next[0];
+            if (initial) {
+              setActiveBotName(initial.name);
+              if (initial.model) setModel(initial.model);
+            }
           })
           .catch(() => undefined);
       }
@@ -337,31 +403,32 @@ export default function App() {
   }, []);
 
   const selectBot = useCallback(
-    (bot: Bot | null) => {
-      if (bot && !bot.enabled) {
+    (bot: Bot) => {
+      if (!bot.enabled) {
         setActivity({ face: ":(", detail: `Bot "${bot.name}" is disabled` });
         return;
       }
-      setActiveBotName(bot ? bot.name.trim() : null);
-      resetConversation();
-      setActivity(
-        bot
-          ? { face: ":)", detail: `Bot switched to "${bot.name}"` }
-          : { face: ":)", detail: "Back to Memo" },
-      );
+      setActiveBotName(bot.name.trim());
+      if (bot.model) setModel(bot.model);
+      setActivity({ face: ":)", detail: `Agent switched to "${bot.name}"` });
     },
-    [resetConversation],
+    [],
   );
 
-  const applyModel = useCallback(
-    (next: string) => {
-      saveModel(next);
-      setModel(next);
-      setFocus("composer");
-      resetConversation();
-      setActivity({ face: ":)", detail: `Model switched to ${next}` });
+  const applyModel = useCallback((next: string) => {
+    saveModel(next);
+    setModel(next);
+    setFocus("composer");
+  }, []);
+
+  const changeSettings = useCallback(
+    (next: TuiSettings) => {
+      applyTheme(next.theme);
+      renderer.setBackgroundColor(THEME.background);
+      setSettings(next);
+      saveSettings(next);
     },
-    [resetConversation],
+    [renderer],
   );
 
   const botsInfo = useCallback(() => {
@@ -377,11 +444,8 @@ export default function App() {
   }, [bots]);
 
   const openModelPicker = useCallback(() => {
-    setModelCursor(
-      Math.max(0, modelOptions.indexOf(model)),
-    );
     setFocus("model");
-  }, [model, modelOptions]);
+  }, []);
 
   const send = useCallback(
     async (prompt: string) => {
@@ -427,7 +491,7 @@ export default function App() {
         const requested = modelCommand[1]?.trim();
         setInput("");
         if (requested) {
-          const match = CODEX_MODELS.find(
+          const match = modelOptions.find(
             (item) =>
               item.toLocaleLowerCase() === requested.toLocaleLowerCase(),
           );
@@ -435,6 +499,37 @@ export default function App() {
         } else {
           openModelPicker();
         }
+        return;
+      }
+      const themeCommand = /^\/theme(?:\s+(.+))?$/i.exec(text);
+      if (themeCommand) {
+        const requested = themeCommand[1]?.trim();
+        setInput("");
+        if (!requested) {
+          postInfo(
+            THEME_OPTIONS.map(
+              (option) =>
+                `• ${option.id} — ${option.label}${
+                  option.id === settings.theme ? " (current)" : ""
+                }`,
+            ).join("\n"),
+          );
+          return;
+        }
+        const match = THEME_OPTIONS.find(
+          (option) =>
+            option.id.toLocaleLowerCase() === requested.toLocaleLowerCase() ||
+            option.label.toLocaleLowerCase() === requested.toLocaleLowerCase(),
+        );
+        if (!match) {
+          setActivity({
+            face: ":(",
+            detail: `Unknown theme — ${THEME_OPTIONS.map((o) => o.id).join(", ")}`,
+          });
+          return;
+        }
+        changeSettings({ ...settings, theme: match.id });
+        setActivity({ face: ":)", detail: `Theme: ${match.label}` });
         return;
       }
       if (text === "/settings") {
@@ -554,8 +649,9 @@ export default function App() {
         postInfo(
           [
             `gateway: ${gateway}`,
-            `assistant: ${activeBot ? `"${activeBot.name}"` : "Memo (default)"}`,
-            `model: codex/${activeBot?.model || model}`,
+            `assistant: ${activeBot ? `"${activeBot.name}"` : "none"}`,
+            `model: ${model || activeBot?.model || ""}`,
+            `cli: ${activeBot?.cli ?? inferCli(model)}`,
             `permission mode: ${agentConfig.permissionMode ?? "always_ask"}`,
           ].join("\n"),
         );
@@ -617,6 +713,8 @@ export default function App() {
 
       let assistantText = "";
       let completed = false;
+      const startedAt = Date.now();
+      const responseLabel = `${activeBot?.name ?? "No bot"} · ${formatModelLabel(model || activeBot?.model || "")}`;
       const updateAssistant = (next: string) => {
         assistantText = next;
         updateMessage(assistantId, { text: next });
@@ -702,6 +800,10 @@ export default function App() {
         if (conversationRef.current === conversation) {
           historyRef.current = [...historyRef.current, userItem, assistantItem];
         }
+        const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
+        updateMessage(assistantId, {
+          meta: `${responseLabel} · ${seconds}s`,
+        } as Partial<ChatMessage>);
         setActivity({ face: ":)", detail: "Done" });
       } catch (error) {
         const message =
@@ -727,11 +829,14 @@ export default function App() {
       gatewayOk,
       instructions,
       model,
+      modelOptions,
       openModelPicker,
       postInfo,
+      changeSettings,
       refreshApps,
       resetConversation,
       selectBot,
+      settings,
       updateMessage,
     ],
   );
@@ -763,106 +868,178 @@ export default function App() {
       const entry = entries[index];
       if (!entry) return;
       selectBot(entry.bot);
+      setSidebarOpen(false);
       setFocus("composer");
     },
     [entries, selectBot],
   );
 
-  useInput((inputText, key) => {
-    if (settingsOpen) return;
-    if (setupOpen) {
-      if (key.escape) {
-        setSetupOpen(false);
-        setFocus("composer");
-      }
+  const newChat = useCallback(() => {
+    resetConversation();
+    setInput("");
+    setSidebarOpen(false);
+    setPaletteOpen(false);
+    setFocus("composer");
+  }, [resetConversation]);
+
+  const focusSidebar = useCallback(() => {
+    setSidebarOpen(true);
+    setFocus("list");
+    const active = entries.findIndex(
+      (entry) =>
+        activeBotName !== null &&
+        entry.bot.name.trim().toLocaleLowerCase() ===
+          activeBotName.toLocaleLowerCase(),
+    );
+    setCursor(active >= 0 ? active : 0);
+  }, [activeBotName, entries]);
+
+  const toggleSidebar = useCallback(() => {
+    if (sidebarOpen && focus === "list") {
+      setSidebarOpen(false);
+      setFocus("composer");
       return;
     }
-    if (focusRef.current === "model") {
-      if (key.upArrow) {
-        setModelCursor((current) => Math.max(0, current - 1));
-        return;
-      }
-      if (key.downArrow) {
-        setModelCursor((current) =>
-          Math.min(modelOptions.length - 1, current + 1),
-        );
-        return;
-      }
-      if (key.return) {
-        const picked = modelOptions[modelCursor];
-        if (picked) applyModel(picked);
-        return;
-      }
-      if (key.escape || key.tab) {
-        setFocus("composer");
-      }
-      return;
-    }
+    focusSidebar();
+  }, [focus, focusSidebar, sidebarOpen]);
+
+  const cycleAgent = useCallback(() => {
+    if (!entries.length) return;
+    const current = entries.findIndex(
+      (entry) =>
+        activeBotName !== null &&
+        entry.bot.name.trim().toLocaleLowerCase() ===
+          activeBotName.toLocaleLowerCase(),
+    );
+    const next = entries[(current + 1) % entries.length];
+    if (!next) return;
+    selectBot(next.bot);
+    setActivity({
+      face: ":)",
+      detail: `Agent: ${next.name}`,
+    });
+  }, [activeBotName, entries, selectBot]);
+
+  useKeyboard((key) => {
+    if (settingsOpen || setupOpen || paletteOpen) return;
+    if (focusRef.current === "model") return;
     if (pendingPermission) {
-      if (key.return || inputText === "y" || inputText === "Y") {
+      if (isReturnKey(key) || key.name === "y") {
+        key.preventDefault();
         void choosePermission(true);
-      } else if (key.escape || inputText === "n" || inputText === "N") {
+      } else if (key.name === "escape" || key.name === "n") {
+        key.preventDefault();
         void choosePermission(false);
       }
       return;
     }
+    const now = Date.now();
+    if (key.ctrl && key.name === "x") {
+      key.preventDefault();
+      chordRef.current = now;
+      return;
+    }
+    if (chordRef.current && now - chordRef.current < 1500) {
+      chordRef.current = 0;
+      if (key.name === "n") {
+        key.preventDefault();
+        newChat();
+        return;
+      }
+      if (key.name === "m") {
+        key.preventDefault();
+        openModelPicker();
+        return;
+      }
+      if (key.name === "l") {
+        key.preventDefault();
+        toggleSidebar();
+        return;
+      }
+    }
+    if (key.ctrl && key.name === "p") {
+      key.preventDefault();
+      setPaletteOpen(true);
+      return;
+    }
+    if (key.name === "tab" && key.shift) {
+      key.preventDefault();
+      cycleAgent();
+      return;
+    }
     if (focusRef.current === "list") {
-      if (key.upArrow) {
+      if (key.name === "up") {
+        key.preventDefault();
         setCursor((current) => Math.max(0, current - 1));
         return;
       }
-      if (key.downArrow) {
+      if (key.name === "down") {
+        key.preventDefault();
         setCursor((current) => Math.min(entries.length - 1, current + 1));
         return;
       }
-      if (key.return) {
+      if (isReturnKey(key)) {
+        key.preventDefault();
         selectEntry(cursor);
         return;
       }
-      if (key.escape || key.tab) {
+      if (key.name === "escape") {
+        key.preventDefault();
+        setSidebarOpen(false);
         setFocus("composer");
         return;
       }
-      if (key.backspace) {
+      if (key.name === "backspace") {
+        key.preventDefault();
         setSearch((current) => current.slice(0, -1));
         setCursor(0);
         return;
       }
+      if (!key.ctrl && !key.meta && !key.super && key.name === "space") {
+        key.preventDefault();
+        setSearch((current) => `${current} `);
+        setCursor(0);
+        return;
+      }
       if (
-        inputText.length === 1 &&
+        key.sequence.length === 1 &&
         !key.ctrl &&
         !key.meta &&
         !key.super
       ) {
-        setSearch((current) => current + inputText);
+        key.preventDefault();
+        setSearch((current) => current + key.sequence);
         setCursor(0);
       }
       return;
     }
     if (completionItems.length) {
-      if (key.upArrow) {
+      if (key.name === "up") {
+        key.preventDefault();
         setCompletionIndex(
           (index) => (index - 1 + completionItems.length) % completionItems.length,
         );
         return;
       }
-      if (key.downArrow) {
+      if (key.name === "down") {
+        key.preventDefault();
         setCompletionIndex((index) => (index + 1) % completionItems.length);
         return;
       }
-      if (key.tab) {
+      if (key.name === "tab") {
+        key.preventDefault();
         acceptCompletion();
         return;
       }
-      if (key.escape) {
+      if (key.name === "escape") {
+        key.preventDefault();
         completionDismissed.current = input;
         setCompletionItems([]);
         return;
       }
     }
-    if (key.tab) {
-      setFocus("list");
-      setCursor(0);
+    if (key.name === "tab") {
+      key.preventDefault();
     }
   });
 
@@ -882,13 +1059,14 @@ export default function App() {
         const name = bot.name.trim();
         const model = bot.model.trim();
         try {
+          const chosenModel = model || "opencode/muse-ember-1.1-free";
           await createAgent({
             name,
             role: "Bot",
             instructions: bot.instructions,
             color: "var(--primary)",
-            cli: "codex",
-            model: model || "gpt-5.6-luna",
+            cli: inferCli(chosenModel),
+            model: chosenModel,
             computerTarget: "host",
             bot: newBotConfig(
               name,
@@ -916,6 +1094,7 @@ export default function App() {
         setSetupOpen(false);
         setFocus("composer");
         setActiveBotName(name);
+        if (model) setModel(model);
         resetConversation();
         setActivity({ face: ":)", detail: `Bot "${name}" is ready` });
       })();
@@ -923,90 +1102,208 @@ export default function App() {
     [resetConversation],
   );
 
-  const sidebarWidth = Math.min(30, Math.max(22, Math.floor(columns * 0.28)));
-  const chatWidth = Math.max(20, columns - sidebarWidth - 2);
-  const chatHeight = Math.max(4, rows - 4);
-  const statusFace = busy
-    ? SPINNER[spinnerFrame % SPINNER.length]
-    : activity.face;
-  const effectiveModel = activeBot?.model || model;
+  const paletteCommands: PaletteCommand[] = [
+    {
+      id: "new-chat",
+      section: "Suggested",
+      label: "New chat",
+      hint: "ctrl+x n",
+      run: newChat,
+    },
+    {
+      id: "switch-agent",
+      section: "Suggested",
+      label: "Switch bot",
+      hint: "ctrl+x l",
+      run: focusSidebar,
+    },
+    {
+      id: "switch-model",
+      section: "Suggested",
+      label: "Switch model",
+      hint: "ctrl+x m",
+      run: openModelPicker,
+    },
+    {
+      id: "connect-app",
+      section: "Suggested",
+      label: "Connect an integration",
+      run: () => {
+        setInput("");
+        void send("/apps");
+      },
+    },
+    {
+      id: "settings",
+      section: "Suggested",
+      label: "Open settings",
+      run: () => setSettingsOpen(true),
+    },
+    {
+      id: "create-agent",
+      section: "System",
+      label: "Create an agent",
+      run: () => setSetupOpen(true),
+    },
+    {
+      id: "help",
+      section: "System",
+      label: "Show commands",
+      run: () => postInfo(HELP),
+    },
+    {
+      id: "clear",
+      section: "System",
+      label: "Clear chat",
+      run: newChat,
+    },
+    {
+      id: "quit",
+      section: "System",
+      label: "Quit",
+      run: exit,
+    },
+  ];
+
+  const showChat = messages.length > 0 || busy;
+  const sidebarWidth = sidebarOpen
+    ? Math.min(32, Math.max(24, Math.floor(columns * 0.3)))
+    : 0;
+  const mainWidth = Math.max(24, columns - sidebarWidth - 2);
+  const chatWidth = Math.max(20, mainWidth - 2);
+  const chatHeight = Math.max(4, rows - 9);
+  const effectiveModel = model || activeBot?.model || "";
+  const panelOpen =
+    settingsOpen ||
+    setupOpen ||
+    focus === "model" ||
+    paletteOpen ||
+    pendingPermission !== null;
+  const composerWidth =
+    showChat || panelOpen ? mainWidth : Math.min(76, mainWidth);
+  const composerMeta = `${activeBot?.name ?? "No bot"} · ${formatModelLabel(effectiveModel)}`;
+  const composerStatus = busy
+    ? `${SPINNER[spinnerFrame % SPINNER.length]} ${activity.detail}`
+    : controlling
+      ? "controlling"
+      : undefined;
 
   return (
-    <Box flexDirection="row" height="100%">
-      <Box
+    <box
+      flexDirection="row"
+      width="100%"
+      height="100%"
+      backgroundColor={THEME.background}
+    >
+      {sidebarOpen && (
+        <box
+          flexDirection="column"
+          borderStyle="single"
+          border={["right"]}
+          borderColor={THEME.border}
+          width={sidebarWidth}
+          flexShrink={0}
+          backgroundColor={THEME.panel}
+        >
+          <Sidebar
+            entries={entries}
+            activeBotName={activeBotName}
+            search={search}
+            cursor={cursor}
+            listFocused={focus === "list"}
+            busy={busy}
+            spinnerFrame={spinnerFrame}
+            width={sidebarWidth - 1}
+          />
+        </box>
+      )}
+      <box
         flexDirection="column"
-        borderStyle="single"
-        borderTop={false}
-        borderBottom={false}
-        borderLeft={false}
-        borderRight
-        borderColor="#313244"
-        width={sidebarWidth}
+        flexGrow={1}
+        height="100%"
+        paddingX={1}
+        minWidth={0}
       >
-        <Sidebar
-          entries={entries}
-          activeBotName={activeBotName}
-          search={search}
-          cursor={cursor}
-          listFocused={focus === "list"}
-          busy={busy}
-          spinnerFrame={spinnerFrame}
-          width={sidebarWidth - 2}
-        />
-      </Box>
-      <Box flexDirection="column" flexGrow={1} paddingX={1}>
-        {gatewayOk === false && (
-          <Text color="red">
-            {
-              "gateway unavailable — the tui tried to start it automatically. check the error above."
-            }
-          </Text>
+        {showChat && (
+          <box flexDirection="row" flexShrink={0} marginBottom={1}>
+            <text fg={THEME.primary}>{"• "}</text>
+            <text fg={THEME.text} wrapMode="none">
+              {activeBot?.name ?? "No bot"}
+            </text>
+            <box flexGrow={1} />
+            <text fg={THEME.muted} wrapMode="none">
+              {"+ new"}
+            </text>
+          </box>
         )}
-        <Box flexGrow={1} flexDirection="row">
-          <Box flexDirection="column" flexGrow={1}>
-            {settingsOpen ? (
-              <SettingsPanel
-                settings={settings}
-                onChange={(next) => {
-                  setSettings(next);
-                  saveSettings(next);
-                }}
-                onClose={() => setSettingsOpen(false)}
-              />
-            ) : setupOpen ? (
-              <BotSetup
-                defaultModel={model}
-                onCreate={createBot}
-                onSkip={() => {
-                  setSetupOpen(false);
-                  setFocus("composer");
-                }}
-              />
-            ) : focus === "model" ? (
-              <ModelPicker
-                models={modelOptions}
-                selected={model}
-                cursor={modelCursor}
-              />
-            ) : (
-              <MessageList
-                messages={messages}
-                width={chatWidth - 2}
-                height={chatHeight}
-              />
-            )}
-          </Box>
-        </Box>
+        {gatewayOk === false && showChat && (
+          <text fg={THEME.error} wrapMode="word" flexShrink={0}>
+            {"gateway unavailable — restart the TUI to retry startup"}
+          </text>
+        )}
+        <box
+          flexDirection="column"
+          flexGrow={1}
+          overflow="hidden"
+          minHeight={0}
+        >
+          {settingsOpen ? (
+            <SettingsPanel
+              settings={settings}
+              onChange={changeSettings}
+              onClose={() => setSettingsOpen(false)}
+            />
+          ) : setupOpen ? (
+            <BotSetup
+              defaultModel={model}
+              onCreate={createBot}
+              onSkip={() => {
+                setSetupOpen(false);
+                setFocus("composer");
+              }}
+            />
+          ) : focus === "model" ? (
+            <ModelPicker
+              models={modelOptions}
+              selected={model}
+              width={Math.min(64, Math.max(36, mainWidth - 4))}
+              onPick={(next) => applyModel(next)}
+              onClose={() => setFocus("composer")}
+            />
+          ) : paletteOpen ? (
+            <CommandPalette
+              commands={paletteCommands}
+              width={Math.min(68, Math.max(40, mainWidth - 4))}
+              onClose={() => {
+                setPaletteOpen(false);
+                setFocus("composer");
+              }}
+            />
+          ) : !showChat ? (
+            <HomeScreen
+              gatewayOk={gatewayOk}
+              setupHint={bots.length === 0}
+            />
+          ) : (
+            <MessageList
+              messages={messages}
+              width={chatWidth}
+              height={chatHeight}
+            />
+          )}
+        </box>
         {pendingPermission && (
           <PermissionPrompt permission={pendingPermission} />
         )}
-        <Text dimColor>
-          {`${statusFace} ${activity.detail} · ${effectiveModel.includes("/") ? effectiveModel : `codex/${effectiveModel}`}${controlling ? " · controlling" : ""}`}
-        </Text>
-        <CompletionMenu
-          items={completionItems}
-          selected={completionIndex}
-        />
+        {!paletteOpen &&
+          focus !== "model" &&
+          !settingsOpen &&
+          !setupOpen && (
+            <CompletionMenu
+              items={completionItems}
+              selected={completionIndex}
+            />
+          )}
         <Composer
           input={input}
           onChange={(value) => {
@@ -1017,18 +1314,35 @@ export default function App() {
             if (completionItems.length) acceptCompletion();
             else void send(value);
           }}
-          focused={focus === "composer" && !setupOpen && !pendingPermission}
+          focused={
+            focus === "composer" &&
+            !setupOpen &&
+            !settingsOpen &&
+            !paletteOpen &&
+            !pendingPermission
+          }
           busy={busy}
-          blocked={setupOpen || settingsOpen || focus === "model"}
+          blocked={setupOpen || settingsOpen || focus === "model" || paletteOpen}
+          width={composerWidth}
+          meta={composerMeta}
+          status={composerStatus}
         />
-        <Text dimColor>
-          {focus === "list"
-            ? "↑↓ select · type to filter · enter switch · esc chat"
-            : focus === "model"
-              ? ""
-              : "tab bots · /model · enter send · /quit exit"}
-        </Text>
-      </Box>
-    </Box>
+        <box
+          flexDirection="row"
+          width={mainWidth}
+          alignSelf="center"
+          flexShrink={0}
+          marginTop={1}
+        >
+          <text fg={THEME.muted} attributes={DIM} wrapMode="none">
+            {cwdLabel}
+          </text>
+          <box flexGrow={1} />
+          <text fg={THEME.muted} attributes={DIM} wrapMode="none">
+            {"ctrl+x l bots  shift+tab cycle  ctrl+p commands"}
+          </text>
+        </box>
+      </box>
+    </box>
   );
 }

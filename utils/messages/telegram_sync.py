@@ -3,9 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
+from pathlib import Path
 from typing import Any
 
-from utils.messages.shared import ChatSyncBase, chat_database_path
+from utils.messages.shared import (
+    ChatSyncBase,
+    ConversationThreadStore,
+    chat_database_path,
+)
 
 log = logging.getLogger("memo.telegram")
 
@@ -21,6 +27,34 @@ def _thread_title(message: dict[str, Any]) -> str:
     return "Telegram · Chat"
 
 
+def telegram_threads_path() -> Path:
+    override = os.environ.get("MEMO_TELEGRAM_THREADS_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".memo" / "telegram-threads.json"
+
+
+def base_conversation_key(message: dict[str, Any]) -> str | None:
+    chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
+    chat_id = chat.get("id")
+    if chat_id is None:
+        return None
+    text = str(chat_id).strip()
+    if not text:
+        return None
+    thread_id = message.get("message_thread_id")
+    if isinstance(thread_id, int) and not isinstance(thread_id, bool):
+        return f"{text}:{thread_id}"
+    return text
+
+
+def reset_telegram_thread(message: dict[str, Any]) -> str:
+    base_key = base_conversation_key(message)
+    if base_key is None:
+        return ""
+    return ConversationThreadStore(telegram_threads_path()).reset(base_key)
+
+
 class TelegramChatSync(ChatSyncBase):
     """Write Telegram messages into the desktop's shared chat-history database."""
 
@@ -28,17 +62,11 @@ class TelegramChatSync(ChatSyncBase):
     remote_prefix = "telegram"
 
     def conversation_key(self, message: dict[str, Any]) -> str | None:
-        chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
-        chat_id = chat.get("id")
-        if chat_id is None:
+        base_key = base_conversation_key(message)
+        if base_key is None:
             return None
-        text = str(chat_id).strip()
-        if not text:
-            return None
-        thread_id = message.get("message_thread_id")
-        if isinstance(thread_id, int) and not isinstance(thread_id, bool):
-            return f"{text}:{thread_id}"
-        return text
+        suffix = ConversationThreadStore(telegram_threads_path()).suffix(base_key)
+        return base_key + suffix
 
     def thread_title(self, message: dict[str, Any]) -> str:
         return _thread_title(message)
@@ -58,4 +86,8 @@ class TelegramChatSync(ChatSyncBase):
         return f"telegram-{chat_key}-{self.generated_message_id()}"
 
 
-__all__ = ["TelegramChatSync", "chat_database_path"]
+__all__ = [
+    "TelegramChatSync",
+    "chat_database_path",
+    "reset_telegram_thread",
+]

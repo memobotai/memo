@@ -19,9 +19,9 @@ import { AgentSidebarSection } from "@/agents/agent-sidebar-section";
 import { SettingsDialog } from "@/components/settings-dialog";
 import { Button } from "@/components/ui/button";
 
-const DEFAULT_SIDEBAR_WIDTH = 192;
-const MIN_SIDEBAR_WIDTH = 160;
-const MAX_SIDEBAR_WIDTH = 400;
+const DEFAULT_SIDEBAR_WIDTH = 232;
+const MIN_SIDEBAR_WIDTH = 190;
+const MAX_SIDEBAR_WIDTH = 420;
 const COLLAPSED_WIDTH = 48;
 
 type SidebarChrome = {
@@ -130,9 +130,14 @@ export function AppSidebar() {
             >
               <div className="flex items-center gap-2">
                 {!collapsed ? (
-                  <span className="text-sm leading-none font-semibold tracking-tight text-foreground">
-                    memo
-                  </span>
+                  <>
+                    <span className="flex size-6 items-center justify-center rounded-lg bg-gradient-to-br from-brand to-violet-500 text-[11px] font-bold text-white shadow-sm">
+                      m
+                    </span>
+                    <span className="text-[15px] leading-none font-semibold tracking-tight text-foreground">
+                      memo
+                    </span>
+                  </>
                 ) : null}
                 <Button
                   variant="ghost"
@@ -169,7 +174,7 @@ export function AppSidebar() {
                       aria-label={agent.name}
                       aria-pressed={isActive}
                       title={agent.name}
-                      className={`flex size-10 shrink-0 items-center justify-center border border-transparent hover:border-border hover:bg-muted ${isActive ? "border-brand bg-muted" : ""}`}
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent transition-colors hover:border-border hover:bg-muted ${isActive ? "border-brand bg-accent" : ""}`}
                     >
                       <AgentAvatar
                         agentId={agent.id}
@@ -193,7 +198,7 @@ export function AppSidebar() {
                       aria-label={group.name}
                       aria-pressed={isActive}
                       title={group.name}
-                      className={`flex size-10 shrink-0 items-center justify-center border border-transparent hover:border-border hover:bg-muted ${isActive ? "border-brand bg-muted text-foreground" : "text-muted-foreground"}`}
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-xl border border-transparent transition-colors hover:border-border hover:bg-muted ${isActive ? "border-brand bg-accent text-foreground" : "text-muted-foreground"}`}
                     >
                       <UsersIcon className="size-5" aria-hidden="true" />
                     </button>
@@ -213,7 +218,7 @@ export function AppSidebar() {
                     onClick={() => setSettingsDialog("apps")}
                     aria-label="App connections"
                     title="App connections"
-                    className="flex size-10 items-center justify-center border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
+                    className="flex size-10 items-center justify-center rounded-xl border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground"
                   >
                     <AppWindowIcon className="size-4" />
                   </button>
@@ -222,7 +227,7 @@ export function AppSidebar() {
                     onClick={() => setSettingsDialog("settings")}
                     aria-label="Settings"
                     title="Settings"
-                    className="flex size-10 items-center justify-center border border-transparent text-muted-foreground hover:border-border hover:bg-muted hover:text-foreground"
+                    className="flex size-10 items-center justify-center rounded-xl border border-transparent text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground"
                   >
                     <SettingsIcon className="size-4" />
                   </button>

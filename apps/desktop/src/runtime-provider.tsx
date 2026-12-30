@@ -210,9 +210,7 @@ const createModelAdapter = (
         model: agent.model,
         composioEnabled:
           botSettings.allowedTools.includes("integrations") &&
-          (botUsesExistingApps
-            ? agent.composioEnabled
-            : botComposioApps.length > 0),
+          (botUsesExistingApps || botComposioApps.length > 0),
         composioUserId: agent.composioUserId,
         composioToolkits: botComposioApps,
         computerTarget: agent.computerTarget,
@@ -653,11 +651,9 @@ type RuntimeTarget = Readonly<{
 export function RuntimeProvider({
   children,
 }: Readonly<{ children: ReactNode }>) {
-  const { agents, activeAgent, builtInAgent } = useAgents();
+  const { agents, activeAgent } = useAgents();
   const { groups, activeGroup } = useAgentGroups();
-  const allAgents = [builtInAgent, ...agents].filter(
-    (agent, index, values) => values.findIndex((item) => item.id === agent.id) === index,
-  );
+  const allAgents = agents;
   const activeScope = activeGroup
     ? `group.${activeGroup.id}`
     : `agent.${activeAgent.id}`;

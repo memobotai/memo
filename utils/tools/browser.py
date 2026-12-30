@@ -1,4 +1,4 @@
-"""Direct provider tool adapter for the agent-browser browser agent."""
+"""Direct browser tool for Memo's agent."""
 
 from __future__ import annotations
 
@@ -6,26 +6,39 @@ import asyncio
 import copy
 import os
 
-from utils.browser.main import DEFAULT_BASE_URL, DEFAULT_MODEL, execute_browser_task
+from utils.browser.main import _validate_command, run_agent_browser_command
 
 _BROWSER_LITELLM_DEFINITION = {
     "type": "function",
     "function": {
         "name": "browse_web",
         "description": (
-            "Use a real web browser to visit sites, navigate pages, click, type, "
-            "and collect information needed to complete the user's browser task."
+            "Use the real browser shown in Memo's browser tab, step by step. "
+            "Send one command per call in `args`, for example "
+            '["open", "https://calendar.google.com"], ["snapshot", "-i"], '
+            '["click", "@e2"], ["fill", "@e3", "text"], ["press", "Enter"], '
+            '["read"], or ["get", "text", "#id"]. After opening or changing pages, '
+            "call snapshot -i to list elements with refs like @e2. Commands: "
+            "open, goto, navigate, snapshot, click, dblclick, hover, focus, "
+            "fill, type, keyboard, press, key, keydown, keyup, select, scroll, "
+            "scrollintoview, check, uncheck, wait, get, read, eval, screenshot, "
+            "back, forward, reload."
         ),
         "parameters": {
             "type": "object",
             "additionalProperties": False,
             "properties": {
-                "task": {
-                    "type": "string",
-                    "description": "The complete browser task to perform.",
+                "args": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "The browser command and its arguments, without the "
+                        'browser program name. For example ["open", '
+                        '"https://example.com"] or ["snapshot", "-i"].'
+                    ),
                 }
             },
-            "required": ["task"],
+            "required": ["args"],
         },
         "strict": True,
     },
@@ -33,13 +46,13 @@ _BROWSER_LITELLM_DEFINITION = {
 
 
 class BrowserUseTool:
-    """Execute the agent-browser browser agent from Memo's Python environment."""
+    """Run one browser command at a time in the shared Stagehand browser."""
 
     name = "browse_web"
 
     def __init__(self, timeout_seconds: float | None = None) -> None:
         self.timeout_seconds = timeout_seconds or float(
-            os.environ.get("MEMO_BROWSER_TIMEOUT", "600")
+            os.environ.get("MEMO_BROWSER_COMMAND_TIMEOUT", "90")
         )
         self._lock = asyncio.Lock()
 
@@ -48,21 +61,17 @@ class BrowserUseTool:
         return copy.deepcopy(_BROWSER_LITELLM_DEFINITION)
 
     async def execute(self, arguments: dict) -> dict[str, object]:
-        task = arguments.get("task")
-        if not isinstance(task, str) or not task.strip():
-            raise ValueError("Browser tool arguments require a non-empty `task`.")
-        if len(task) > 20_000:
-            raise ValueError("Browser task is too long.")
-
+        command = _validate_command(arguments.get("args"))
         async with self._lock:
             try:
                 return await asyncio.wait_for(
-                    execute_browser_task(
-                        task.strip(),
-                        base_url=DEFAULT_BASE_URL,
-                        model=os.environ.get("MEMO_MODEL", DEFAULT_MODEL),
+                    run_agent_browser_command(
+                        command,
+                        session="",
+                        headed=True,
+                        timeout=self.timeout_seconds,
                     ),
-                    timeout=self.timeout_seconds,
+                    timeout=self.timeout_seconds + 5,
                 )
             except TimeoutError:
-                raise RuntimeError("Browser task timed out.") from None
+                raise RuntimeError("Browser command timed out.") from None

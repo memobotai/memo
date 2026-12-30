@@ -156,8 +156,12 @@ def _memo_tool_groups(agent: dict[str, Any] | None) -> list[str]:
     agent = agent if isinstance(agent, dict) else {}
     allowed = agent.get("allowedTools")
     if isinstance(allowed, list):
-        return [str(item) for item in allowed]
-    return ["browser", "computer", "integrations"]
+        groups = [str(item) for item in allowed]
+    else:
+        groups = ["browser", "computer", "integrations"]
+    if agent.get("composioEnabled") is not True:
+        groups = [item for item in groups if item != "integrations"]
+    return groups
 
 
 def _memo_env(agent: dict[str, Any] | None) -> dict[str, str]:
@@ -167,8 +171,11 @@ def _memo_env(agent: dict[str, Any] | None) -> dict[str, str]:
     env["MEMO_MCP_TOOLS"] = ",".join(groups)
 
     agent = agent if isinstance(agent, dict) else {}
+    enabled = agent.get("composioEnabled") is True and "integrations" in groups
     user_id = agent.get("composioUserId")
-    if isinstance(user_id, str) and user_id.strip():
+    if not isinstance(user_id, str) or not user_id.strip():
+        user_id = os.environ.get("MEMO_COMPOSIO_USER_ID", "")
+    if enabled and isinstance(user_id, str) and user_id.strip():
         env["MEMO_MCP_COMPOSIO_USER"] = user_id.strip()
         toolkits = agent.get("composioToolkits")
         if isinstance(toolkits, list):
@@ -182,6 +189,10 @@ def _memo_env(agent: dict[str, Any] | None) -> dict[str, str]:
             env["MEMO_MCP_COMPOSIO_ALLOWED"] = ",".join(
                 str(item).strip() for item in allowed_tools if str(item).strip()
             )
+    else:
+        env.pop("MEMO_MCP_COMPOSIO_USER", None)
+        env.pop("MEMO_MCP_COMPOSIO_TOOLKITS", None)
+        env.pop("MEMO_MCP_COMPOSIO_ALLOWED", None)
     if agent.get("isChiefOfStaff") is True:
         agent_id = agent.get("id")
         if isinstance(agent_id, str) and agent_id.strip():
@@ -907,7 +918,11 @@ def _cli_env(backend_id: str, agent: dict[str, Any] | None) -> dict[str, str]:
 # Prepended to CLI prompts so the agent reaches for Memo's tools first.
 MEMO_TOOLS_NOTE = (
     "Memo tools are available through the connected 'memo' MCP server "
-    "(browse_web for web browsing, inspect_computer_screen and "
+    "(browse_web controls the browser shown in Memo's browser tab, one "
+    'command per call: pass args like ["open", "https://example.com"], then '
+    '["snapshot", "-i"] to list refs, then ["click", "@e2"] or '
+    '["fill", "@e3", "text"]; ["read"] returns page text; plan the steps yourself; '
+    "inspect_computer_screen and "
     "control_computer for screen and input control, "
     "composio_execute/composio_search_tools for connected apps; list_bots "
     "and delegate_to_bot for the Chief of Staff). For any request to look at "

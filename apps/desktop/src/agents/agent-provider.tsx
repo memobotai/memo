@@ -62,7 +62,6 @@ type NewAgent = Readonly<Omit<AgentProfile, "id" | "builtIn">>;
 
 type AgentContextValue = Readonly<{
   agents: readonly AgentProfile[];
-  builtInAgent: AgentProfile;
   loaded: boolean;
   loadError: string;
   reload: () => void;
@@ -89,36 +88,28 @@ type AgentContextValue = Readonly<{
   updateAgentChiefOfStaff: (id: string, isChiefOfStaff: boolean) => Promise<void>;
 }>;
 
-const DEFAULT_AGENT: AgentProfile = {
-  id: "memo",
-  name: "Memo",
-  role: "General assistant",
-  instructions:
-    "You are Memo, a capable general assistant. Do the task, use your tools, and keep the answer tight.",
-  description: "A practical general assistant.",
+const EMPTY_AGENT: AgentProfile = {
+  id: "",
+  name: "No agent",
+  role: "",
+  instructions: "",
+  description: "",
   style: "balanced",
-  soul: "Direct, curious, and a little playful. The :P is part of the personality; never sycophantic.",
+  soul: "",
   cli: "codex",
-  model: "gpt-5.6-luna",
+  model: "",
   composioEnabled: false,
   composioUserId: "",
   composioToolkits: [],
   computerTarget: "host",
   color: "var(--primary)",
   body: DEFAULT_MASCOT_BODY,
-  bot: defaultBotSettings("Memo"),
-  builtIn: true,
+  bot: defaultBotSettings("bot"),
 };
 
 const STORAGE_KEY = "memo.agent-profiles.v1";
 const MIGRATED_KEY = "memo.agent-profiles.gateway-migrated.v1";
 const ACTIVE_KEY = "memo.active-agent.v1";
-const BUILTIN_COMPUTER_KEY = "memo.builtin-computer.v1";
-const BUILTIN_MODEL_KEY = "memo.builtin-model.v1";
-const BUILTIN_CLI_KEY = "memo.builtin-cli.v1";
-const BUILTIN_COLOR_KEY = "memo.builtin-color.v1";
-const BUILTIN_BODY_KEY = "memo.builtin-body.v1";
-const BUILTIN_BOT_KEY = "memo.builtin-bot.v1";
 const AgentContext = createContext<AgentContextValue | null>(null);
 
 const isAgentProfile = (value: unknown): value is AgentProfile => {
@@ -211,69 +202,10 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     setRevision((value) => value + 1);
   }, []);
   const [activeId, setActiveId] = useState(
-    () => window.localStorage.getItem(ACTIVE_KEY) ?? DEFAULT_AGENT.id,
+    () => window.localStorage.getItem(ACTIVE_KEY) ?? "",
   );
-  const [builtInComputer, setBuiltInComputer] = useState<ComputerTarget>(() => {
-    const saved = window.localStorage.getItem(BUILTIN_COMPUTER_KEY);
-    if (saved === "virtual") return "local_vm";
-    return COMPUTER_TARGETS.includes(saved as ComputerTarget)
-      ? (saved as ComputerTarget)
-      : "host";
-  });
-  const [builtInModel, setBuiltInModel] = useState(
-    () => window.localStorage.getItem(BUILTIN_MODEL_KEY) ?? DEFAULT_AGENT.model,
-  );
-  const [builtInCli, setBuiltInCli] = useState<CLIBackendId>(() => {
-    const saved = window.localStorage.getItem(BUILTIN_CLI_KEY);
-    return saved &&
-      [
-        "codex",
-        "claude",
-        "antigravity",
-        "opencode",
-        "ollama",
-        "lmstudio",
-        "grok-build",
-        "cursor",
-        "hermes",
-        "pi",
-        "devin",
-      ].includes(saved)
-      ? (saved as CLIBackendId)
-      : DEFAULT_AGENT.cli;
-  });
-  const [builtInColor, setBuiltInColor] = useState(
-    () => window.localStorage.getItem(BUILTIN_COLOR_KEY) || DEFAULT_AGENT.color,
-  );
-  const [builtInBody, setBuiltInBody] = useState<MascotBodyId>(() => {
-    const saved = window.localStorage.getItem(BUILTIN_BODY_KEY);
-    return saved && saved in MASCOT_BODIES
-      ? (saved as MascotBodyId)
-      : DEFAULT_MASCOT_BODY;
-  });
-  const [builtInBot, setBuiltInBot] = useState<BotSettings>(() => {
-    try {
-      const saved: unknown = JSON.parse(
-        window.localStorage.getItem(BUILTIN_BOT_KEY) ?? "null",
-      );
-      return saved && typeof saved === "object"
-        ? { ...defaultBotSettings("Memo"), ...(saved as object) }
-        : defaultBotSettings("Memo");
-    } catch {
-      return defaultBotSettings("Memo");
-    }
-  });
-  const builtInAgent = {
-    ...DEFAULT_AGENT,
-    computerTarget: builtInComputer,
-    model: builtInModel,
-    cli: builtInCli,
-    color: builtInColor,
-    body: builtInBody,
-    bot: builtInBot,
-  };
   const activeAgent =
-    agents.find((agent) => agent.id === activeId) ?? agents[0] ?? builtInAgent;
+    agents.find((agent) => agent.id === activeId) ?? agents[0] ?? EMPTY_AGENT;
 
   const persist = useCallback((profiles: readonly AgentProfile[]) => {
     setAgents(profiles);
@@ -315,16 +247,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
           ),
         );
         if (cancelled) return;
-        const allProfiles = profiles.map(migrateAgent);
-        const builtInProfile = allProfiles.find(
-          (agent): agent is AgentProfile =>
-            agent !== null && agent.id === DEFAULT_AGENT.id,
-        );
-        if (builtInProfile?.avatarUrl) {
-          useAvatarExtras
-            .getState()
-            .setAvatarUrl(DEFAULT_AGENT.id, builtInProfile.avatarUrl);
-        }
         const combined = [
           ...loaded,
           ...migrated.filter((agent): agent is AgentProfile => agent !== null),
@@ -408,11 +330,9 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const duplicateAgent = useCallback(
     async (id: string) => {
-      const source =
-        agents.find((agent) => agent.id === id) ??
-        (id === DEFAULT_AGENT.id ? builtInAgent : undefined);
+      const source = agents.find((agent) => agent.id === id);
       if (!source) return;
-      const profiles = [builtInAgent, ...agents];
+      const profiles = agents;
       const commands = new Set(
         profiles.map((agent) => getBotSettings(agent).command),
       );
@@ -436,27 +356,23 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
         bot: { ...getBotSettings(source), command },
       });
     },
-    [agents, builtInAgent, createAgent],
+    [agents, createAgent],
   );
 
   const deleteAgent = useCallback(
     async (id: string) => {
       const profile = agents.find((agent) => agent.id === id);
-      if (!profile || profile.builtIn) return;
+      if (!profile) return;
       await window.desktopApi.agents.delete(id);
-      persist(agents.filter((agent) => agent.id !== id));
-      if (activeId === id) selectAgent(DEFAULT_AGENT.id);
+      const remaining = agents.filter((agent) => agent.id !== id);
+      persist(remaining);
+      if (activeId === id) selectAgent(remaining[0]?.id ?? "");
     },
     [activeId, agents, persist, selectAgent],
   );
 
   const updateAgentComputer = useCallback(
     async (id: string, computerTarget: ComputerTarget) => {
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInComputer(computerTarget);
-        window.localStorage.setItem(BUILTIN_COMPUTER_KEY, computerTarget);
-        return;
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { computerTarget }),
       );
@@ -474,11 +390,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     async (id: string, model: string) => {
       const value = model.trim();
       if (!value) throw new Error("Model must not be empty.");
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInModel(value);
-        window.localStorage.setItem(BUILTIN_MODEL_KEY, value);
-        return;
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { model: value }),
       );
@@ -496,13 +407,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     async (id: string, cli: CLIBackendId, model: string) => {
       const value = model.trim();
       if (!value) throw new Error("Model must not be empty.");
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInCli(cli);
-        setBuiltInModel(value);
-        window.localStorage.setItem(BUILTIN_CLI_KEY, cli);
-        window.localStorage.setItem(BUILTIN_MODEL_KEY, value);
-        return;
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { cli, model: value }),
       );
@@ -518,11 +422,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const updateAgentColor = useCallback(
     async (id: string, color: string) => {
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInColor(color);
-        window.localStorage.setItem(BUILTIN_COLOR_KEY, color);
-        return;
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { color }),
       );
@@ -540,10 +439,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     async (id: string, avatarUrl: string | null) => {
       const value = avatarUrl ?? "";
       useAvatarExtras.getState().setAvatarUrl(id, avatarUrl);
-      if (id === DEFAULT_AGENT.id) {
-        await window.desktopApi.agents.update(id, { avatarUrl: value });
-        return;
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { avatarUrl: value }),
       );
@@ -559,11 +454,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const updateAgentBody = useCallback(
     (id: string, body: MascotBodyId) => {
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInBody(body);
-        window.localStorage.setItem(BUILTIN_BODY_KEY, body);
-        return;
-      }
       persist(
         agents.map((agent) => (agent.id === id ? { ...agent, body } : agent)),
       );
@@ -573,39 +463,24 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const updateAgentBot = useCallback(
     async (id: string, changes: Partial<BotSettings>): Promise<void> => {
-      const agent =
-        agents.find((item) => item.id === id) ??
-        (id === DEFAULT_AGENT.id ? builtInAgent : undefined);
+      const agent = agents.find((item) => item.id === id);
       if (!agent) return;
       const bot = { ...getBotSettings(agent), ...changes };
-      if (id === DEFAULT_AGENT.id) {
-        setBuiltInBot(bot);
-        window.localStorage.setItem(BUILTIN_BOT_KEY, JSON.stringify(bot));
-        void window.desktopApi.agents
-          .update(id, { bot })
-          .catch(() => {
-            /* best-effort mirror so /bot/memo stays in sync */
-          });
-      } else {
-        const updated = migrateAgent(
-          await window.desktopApi.agents.update(id, { bot }),
-        );
-        if (!updated) throw new Error("The gateway returned an invalid agent.");
-        persist(
-          agents.map((item) =>
-            item.id === id ? { ...updated, body: item.body } : item,
-          ),
-        );
-      }
+      const updated = migrateAgent(
+        await window.desktopApi.agents.update(id, { bot }),
+      );
+      if (!updated) throw new Error("The gateway returned an invalid agent.");
+      persist(
+        agents.map((item) =>
+          item.id === id ? { ...updated, body: item.body } : item,
+        ),
+      );
     },
-    [agents, builtInAgent, persist],
+    [agents, persist],
   );
 
   const updateAgentChiefOfStaff = useCallback(
     async (id: string, isChiefOfStaff: boolean) => {
-      if (id === DEFAULT_AGENT.id) {
-        throw new Error("Choose a bot profile to lead the other bots.");
-      }
       const updated = migrateAgent(
         await window.desktopApi.agents.update(id, { isChiefOfStaff }),
       );
@@ -628,7 +503,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
   const value = useMemo(
     () => ({
       agents,
-      builtInAgent,
       activeAgent,
       loaded,
       loadError,
@@ -649,7 +523,6 @@ export function AgentProvider({ children }: Readonly<{ children: ReactNode }>) {
     }),
     [
       agents,
-      builtInAgent,
       activeAgent,
       loaded,
       loadError,

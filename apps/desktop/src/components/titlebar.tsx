@@ -71,7 +71,7 @@ export function LegacyModelPicker() {
     <div ref={rootRef} className="relative">
       <button
         type="button"
-        className="flex h-8 w-44 items-center gap-2 border border-border bg-card px-2 font-mono text-xs outline-none hover:bg-muted focus-visible:border-brand"
+        className="flex h-9 w-44 items-center gap-2 rounded-full border border-border bg-card px-3.5 font-mono text-xs shadow-xs outline-none hover:bg-muted focus-visible:border-brand"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -85,7 +85,7 @@ export function LegacyModelPicker() {
         <div
           role="dialog"
           aria-label="Select model"
-          className="absolute top-10 left-1/2 z-50 w-[380px] max-w-[calc(100vw-20rem)] -translate-x-1/2 border border-border bg-popover p-3 text-popover-foreground"
+          className="absolute top-11 left-1/2 z-50 w-[380px] max-w-[calc(100vw-20rem)] -translate-x-1/2 rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-xl"
         >
           <p className="px-1 pt-2 pb-3 text-[11px] text-muted-foreground">
             Changes apply immediately to {activeAgent.name} in every
@@ -138,7 +138,10 @@ export function LegacyModelPicker() {
   );
 }
 
-function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
+function AgentThreadPicker({
+  online,
+  sidebarWidth,
+}: Readonly<{ online: boolean; sidebarWidth: number }>) {
   const { activeAgent } = useAgents();
   const { activeGroup } = useAgentGroups();
   const threadModels = useThreadModelsOptional();
@@ -182,7 +185,7 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
-        className="agent-title-pill flex h-8 w-44 min-w-0 items-center gap-2 border-0 bg-transparent px-2 font-mono text-xs hover:bg-muted"
+        className="agent-title-pill flex h-9 w-44 min-w-0 items-center gap-2 border-0 bg-transparent px-2 font-mono text-xs transition-colors hover:bg-muted"
       >
         <AgentAvatar
           agentId={activeAgent.id}
@@ -208,7 +211,10 @@ function AgentThreadPicker({ online }: Readonly<{ online: boolean }>) {
         <div
           role="dialog"
           aria-label="Assistant panel"
-          className="absolute top-10 left-1/2 z-50 w-[500px] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden border border-border bg-popover text-popover-foreground"
+          style={{
+            width: `min(64rem, calc(100vw - ${sidebarWidth}px - 2rem))`,
+          }}
+          className="absolute top-11 left-1/2 z-50 max-h-[calc(100vh-6rem)] max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-xl"
         >
           <AssistantPanel tab={panelTab} onTabChange={setPanelTab} />
         </div>
@@ -268,21 +274,21 @@ export default function Titlebar({
         <div className="liquid-titlebar drag fixed top-0 right-0 z-50 flex h-8 items-center justify-end bg-sidebar text-foreground" style={{ left: `calc(${sidebarWidth}px)` }}>
           <div className="no-drag flex h-7 items-center gap-1 px-1.5 font-mono text-xs">
             <button
-              className="flex h-6 w-6 items-center justify-center hover:bg-muted"
+              className="flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-muted"
               aria-label="Minimize"
               onClick={() => window.desktopApi.windowControls.minimize()}
             >
               <MinusIcon className="size-4" />
             </button>
             <button
-              className="flex h-6 w-6 items-center justify-center hover:bg-muted"
+              className="flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-muted"
               aria-label="Maximize or restore"
               onClick={() => window.desktopApi.windowControls.toggleMaximize()}
             >
               <SquareIcon className="size-3.5" />
             </button>
             <button
-              className="flex h-6 w-6 items-center justify-center hover:bg-red-500 hover:text-white"
+              className="flex h-6 w-6 items-center justify-center rounded-full transition-colors hover:bg-red-500 hover:text-white"
               aria-label="Close"
               onClick={() => window.desktopApi.windowControls.close()}
             >
@@ -293,7 +299,7 @@ export default function Titlebar({
       )}
       <header className={`liquid-titlebar drag fixed ${nativeFrame ? "top-3" : "top-8"} right-3 z-50 flex h-12 items-center justify-center bg-card text-foreground`} style={{ left: `calc(${sidebarWidth}px + 0.75rem)` }}>
         <div className="no-drag flex h-full w-full items-center justify-center gap-2 p-1">
-        <AgentThreadPicker online={online} />
+        <AgentThreadPicker online={online} sidebarWidth={sidebarWidth} />
         </div>
       </header>
     </>

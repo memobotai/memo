@@ -138,7 +138,7 @@ export function AgentSidebarSection({
                         ? "Current Chief of Staff"
                         : "Make Chief of Staff",
                       onClick: () => void makeChief(agent),
-                      disabled: agent.isChiefOfStaff || agent.id === "memo",
+                      disabled: Boolean(agent.isChiefOfStaff),
                     },
                     {
                       label: "Duplicate",
@@ -192,19 +192,19 @@ export function AgentSidebarSection({
                       />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center gap-1">
+                      <span className="flex min-w-0 items-center gap-1">
                         <span className="block truncate text-sm font-medium">
                           {agent.name}
                         </span>
                         {agent.isChiefOfStaff && (
                           <CrownIcon className="size-3 shrink-0 text-brand" />
                         )}
-                      </span>
-                      <span className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-muted-foreground">
-                        <span className="truncate">{agent.role}</span>
-                        <span className="rounded-full bg-muted/70 px-1 font-mono text-[9px]">
+                        <span className="ml-auto max-w-[55%] shrink-0 truncate rounded-md bg-muted/70 px-1.5 py-0.5 font-mono text-[9px] leading-none text-muted-foreground">
                           /{settings.command}
                         </span>
+                      </span>
+                      <span className="mt-1 block truncate text-[10px] text-muted-foreground">
+                        {agent.role}
                       </span>
                     </span>
                     <WorkspaceStatusBadge scope={`agent.${agent.id}`} />

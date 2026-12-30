@@ -311,3 +311,86 @@ class ComposioTurnTests(IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(response.status_code, 200)
         self.assertEqual(turn.call_args.args[-2:], ("shared_user", ["github"]))
+        self.assertIsNotNone(turn.call_args.kwargs.get("browser_tool"))
+
+    async def test_composio_and_browser_tools_share_one_loop(self):
+        session = MagicMock()
+        session.tools.return_value = [
+            {
+                "type": "function",
+                "function": {"name": "SEARCH", "parameters": {"type": "object"}},
+            }
+        ]
+        composio = ComposioTools(
+            SimpleNamespace(sessions=SimpleNamespace(create=lambda **kwargs: session))
+        )
+
+        class Browser:
+            name = "browse_web"
+            function_definition = {
+                "type": "function",
+                "function": {
+                    "name": "browse_web",
+                    "description": "Browse the web.",
+                    "parameters": {"type": "object"},
+                },
+            }
+
+            async def execute(self, arguments):
+                return {"ok": True, "result": f"Visited {arguments['task']}"}
+
+        class SDK:
+            def __init__(self):
+                self.payloads = []
+
+            async def responses(self, payload):
+                self.payloads.append(payload)
+                first = len(self.payloads) == 1
+
+                async def events():
+                    if first:
+                        yield {
+                            "type": "response.completed",
+                            "response": {
+                                "output": [
+                                    {
+                                        "type": "function_call",
+                                        "name": "browse_web",
+                                        "arguments": '{"task":"open example.com"}',
+                                        "call_id": "call_browse",
+                                    }
+                                ]
+                            },
+                        }
+                    else:
+                        yield {
+                            "type": "response.output_text.delta",
+                            "delta": "Done.",
+                        }
+                        yield {"type": "response.completed", "response": {"output": []}}
+
+                return SDKResponseStream(events())
+
+        sdk = SDK()
+        stream = await composio_tool_turn(
+            sdk,
+            {"input": "open example.com"},
+            composio,
+            "alice",
+            ["github"],
+            browser_tool=Browser(),
+        )
+        events = [event async for event in stream.events()]
+        names = {
+            tool.get("function", tool).get("name")
+            for tool in sdk.payloads[0]["tools"]
+        }
+        self.assertEqual(names, {"SEARCH", "browse_web"})
+        completed = [
+            event["tool_call"]
+            for event in events
+            if event.get("type") == "memo.tool_call.completed"
+        ]
+        self.assertEqual(completed[0]["name"], "browse_web")
+        self.assertFalse(completed[0]["is_error"])
+        self.assertIn("Visited open example.com", sdk.payloads[1]["input"][-1]["output"])

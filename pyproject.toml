@@ -28,6 +28,7 @@ dependencies = [
     "cua-driver==0.23.2",
     "composio>=0.20.0",
     "cua>=0.4.1,<0.5",
+    "stagehand>=3.23.1",
 ]
 
 [project.scripts]

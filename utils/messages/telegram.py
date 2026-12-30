@@ -28,6 +28,8 @@ TELEGRAM_COMMANDS: list[dict[str, str]] = [
     {"command": "group", "description": "List groups and pick one"},
     {"command": "model", "description": "List models and pick one"},
     {"command": "computer", "description": "Pick the computer to use"},
+    {"command": "permission", "description": "Pick the permission mode"},
+    {"command": "new", "description": "Start a new thread"},
     {"command": "approve", "description": "Approve the waiting tool"},
     {"command": "decline", "description": "Decline the waiting tool"},
     {"command": "stop", "description": "Stop the current task"},

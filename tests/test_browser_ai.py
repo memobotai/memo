@@ -105,47 +105,21 @@ class BrowserCommandValidationTests(TestCase):
                     _validate_command(args)
 
 
-class BrowserInstallTests(TestCase):
-    def test_installs_agent_browser_and_chrome_when_missing(self) -> None:
-        binary = "/tmp/memo-tools/bin/agent-browser"
-        with (
-            patch(
-                "utils.browser.main._agent_browser_binary",
-                side_effect=[RuntimeError("missing"), binary],
-            ),
-            patch("utils.browser.main._binary_from_prefix", return_value=binary),
-            patch("utils.browser.main._chrome_installed", return_value=False),
-            patch("utils.browser.main._CHROME_READY", False),
-            patch("utils.browser.main.shutil.which", return_value="/usr/bin/npm"),
-            patch("utils.browser.main._run_install_step") as run_step,
-            patch("utils.browser.main._memo_tools_prefix") as prefix,
-        ):
-            prefix.return_value.mkdir.return_value = None
-            result = ensure_agent_browser()
-
-        self.assertEqual(result, binary)
-        self.assertEqual(run_step.call_count, 2)
-        install_argv = run_step.call_args_list[0].args[0]
-        self.assertIn("npm", install_argv[0])
-        self.assertIn("agent-browser", install_argv)
-        self.assertEqual(
-            run_step.call_args_list[1].args[0],
-            [binary, "install"],
-        )
-
-    def test_skips_install_when_binary_and_chrome_exist(self) -> None:
-        with (
-            patch(
-                "utils.browser.main._agent_browser_binary",
-                return_value="/usr/local/bin/agent-browser",
-            ),
-            patch("utils.browser.main._chrome_installed", return_value=True),
-            patch("utils.browser.main._run_install_step") as run_step,
+class StagehandBrowserSetupTests(TestCase):
+    def test_returns_resolved_chrome_for_stagehand(self) -> None:
+        with patch(
+            "utils.browser.main.resolve_chrome_executable",
+            return_value="/usr/bin/google-chrome-stable",
         ):
             result = ensure_agent_browser()
 
-        self.assertEqual(result, "/usr/local/bin/agent-browser")
-        run_step.assert_not_called()
+        self.assertEqual(result, "/usr/bin/google-chrome-stable")
+
+    def test_falls_back_to_stagehand_bundled_browser(self) -> None:
+        with patch("utils.browser.main.resolve_chrome_executable", return_value=None):
+            result = ensure_agent_browser()
+
+        self.assertEqual(result, "stagehand")
 
 
 class BrowserToolSchemaTests(TestCase):
@@ -153,7 +127,9 @@ class BrowserToolSchemaTests(TestCase):
         definition = BrowserUseTool().function_definition
         self.assertEqual(definition["type"], "function")
         self.assertEqual(definition["function"]["name"], "browse_web")
-        self.assertIn("task", definition["function"]["parameters"]["properties"])
+        properties = definition["function"]["parameters"]["properties"]
+        self.assertIn("args", properties)
+        self.assertEqual(properties["args"]["type"], "array")
 
 
 class BrowserAgentLoopTests(IsolatedAsyncioTestCase):
@@ -206,6 +182,84 @@ class BrowserAgentLoopTests(IsolatedAsyncioTestCase):
         self.assertEqual(tool_output["type"], "function_call_output")
         self.assertIn('"ok":true', tool_output["output"])
 
+    async def test_uses_shared_desktop_session_without_closing_it(self) -> None:
+        sdk = SequenceSDK([{"output_text": "Done."}])
+        with (
+            patch.dict(
+                "os.environ", {"MEMO_AGENT_BROWSER_SESSION": "memo"}, clear=True
+            ),
+            patch(
+                "utils.browser.main.ensure_agent_browser",
+                return_value="/bin/agent-browser",
+            ),
+            patch(
+                "utils.browser.main.run_agent_browser_command",
+                new=AsyncMock(
+                    return_value={"ok": True, "command": [], "output": "{}"}
+                ),
+            ) as runner,
+            patch(
+                "utils.browser.main._close_session", new=AsyncMock()
+            ) as close_session,
+        ):
+            result, _ = await _run_loop(
+                "Open example.com",
+                headed=False,
+                model="chatgpt/gpt-5.6-luna",
+                sdk=sdk,
+                max_steps=2,
+            )
+
+        self.assertEqual(result, "Done.")
+        close_session.assert_not_awaited()
+        runner.assert_not_awaited()
+
+        sdk_calls = SequenceSDK(
+            [
+                {
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_1",
+                            "name": "browser_command",
+                            "arguments": json.dumps(
+                                {"args": ["open", "https://example.com"]}
+                            ),
+                        }
+                    ]
+                },
+                {"output_text": "Done."},
+            ]
+        )
+        with (
+            patch.dict(
+                "os.environ", {"MEMO_AGENT_BROWSER_SESSION": "memo"}, clear=True
+            ),
+            patch(
+                "utils.browser.main.ensure_agent_browser",
+                return_value="/bin/agent-browser",
+            ),
+            patch(
+                "utils.browser.main.run_agent_browser_command",
+                new=AsyncMock(
+                    return_value={"ok": True, "command": [], "output": "{}"}
+                ),
+            ) as shared_runner,
+            patch(
+                "utils.browser.main._close_session", new=AsyncMock()
+            ) as shared_close,
+        ):
+            await _run_loop(
+                "Open example.com",
+                headed=False,
+                model="chatgpt/gpt-5.6-luna",
+                sdk=sdk_calls,
+                max_steps=2,
+            )
+
+        self.assertEqual(shared_runner.await_args.kwargs["session"], "memo")
+        shared_close.assert_not_awaited()
+
     async def test_step_limit_raises(self) -> None:
         sdk = SequenceSDK(
             [
@@ -236,22 +290,30 @@ class BrowserAgentLoopTests(IsolatedAsyncioTestCase):
 
 
 class BrowserToolExecutionTests(IsolatedAsyncioTestCase):
-    async def test_executes_in_main_environment_without_uv_subprocess(self) -> None:
+    async def test_runs_one_browser_command_directly(self) -> None:
         result = {
             "ok": True,
-            "task": "Visit example.com",
-            "result": "Example Domain",
-            "urls": ["https://example.com"],
+            "command": ["open", "https://example.com"],
+            "output": "Opened https://example.com/",
+            "url": "https://example.com/",
         }
         with patch(
-            "utils.tools.browser.execute_browser_task",
+            "utils.tools.browser.run_agent_browser_command",
             new=AsyncMock(return_value=result),
-        ) as execute:
-            actual = await BrowserUseTool().execute({"task": "Visit example.com"})
+        ) as run:
+            actual = await BrowserUseTool().execute(
+                {"args": ["open", "https://example.com"]}
+            )
 
         self.assertEqual(actual, result)
-        execute.assert_awaited_once()
-        self.assertEqual(execute.await_args.args[0], "Visit example.com")
+        run.assert_awaited_once()
+        self.assertEqual(
+            run.await_args.args[0], ["open", "https://example.com"]
+        )
+
+    async def test_rejects_unsupported_browser_command(self) -> None:
+        with self.assertRaises(ValueError):
+            await BrowserUseTool().execute({"args": ["close"]})
 
 
 class BrowserAIToolTests(IsolatedAsyncioTestCase):
@@ -297,3 +359,27 @@ class BrowserAIToolTests(IsolatedAsyncioTestCase):
         tool.execute.assert_awaited_once_with({"task": authorized_task})
         self.assertEqual(sdk.completion_payloads, [])
         self.assertEqual(sdk.stream_payloads, [])
+
+
+class McpBrowserRoutingTests(IsolatedAsyncioTestCase):
+    async def test_browse_web_routes_through_gateway(self) -> None:
+        from utils import mcp_server
+
+        with (
+            patch.object(mcp_server, "_ENABLED", {"browser"}),
+            patch.object(
+                mcp_server,
+                "_gateway_request",
+                return_value={"ok": True, "result": "Done."},
+            ) as gateway,
+        ):
+            result = await mcp_server._call_tool(
+                "browse_web", {"args": ["click", "@e2"]}
+            )
+
+        self.assertEqual(result["result"], "Done.")
+        gateway.assert_called_once_with(
+            "/v1/browser/tool",
+            {"arguments": {"args": ["click", "@e2"]}},
+            timeout=610,
+        )

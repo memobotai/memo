@@ -1,1 +1,1 @@
-"""agent-browser integration for Memo."""
+"""Stagehand browser integration for Memo."""

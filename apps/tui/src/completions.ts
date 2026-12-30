@@ -23,6 +23,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "/apps find", args: "<query>", description: "search app catalog" },
   { name: "/setup", description: "create a bot" },
   { name: "/settings", description: "open settings" },
+  { name: "/theme", args: "[name]", description: "list or switch themes" },
   { name: "/voice", description: "toggle Gemini Live voice mode" },
   { name: "/quit", description: "exit" },
 ];

@@ -1,27 +1,36 @@
-import React from "react";
-import { Box, Text } from "ink";
+import { TextAttributes } from "@opentui/core";
 import type { ChatMessage, ToolStatus } from "../types";
+import { THEME } from "../theme";
+
+const DIM = TextAttributes.DIM;
 
 const TOOL_GLYPHS: Record<ToolStatus, { glyph: string; color: string }> = {
-  running: { glyph: "◌", color: "cyan" },
-  completed: { glyph: "✓", color: "green" },
-  failed: { glyph: "✗", color: "red" },
-  "needs-permission": { glyph: "?", color: "yellow" },
-  approved: { glyph: "✓", color: "green" },
-  denied: { glyph: "✕", color: "red" },
+  running: { glyph: "◌", color: THEME.info },
+  completed: { glyph: "✓", color: THEME.success },
+  failed: { glyph: "✗", color: THEME.error },
+  "needs-permission": { glyph: "?", color: THEME.warning },
+  approved: { glyph: "✓", color: THEME.success },
+  denied: { glyph: "✕", color: THEME.error },
 };
 
 export function ToolCall({ message }: { message: ChatMessage }) {
   if (message.kind !== "tool") return null;
   const { glyph, color } = TOOL_GLYPHS[message.status];
   return (
-    <Box flexDirection="column">
-      <Text color={color} dimColor={message.status === "running"}>
-        {`${glyph} ${message.name} · ${message.status}`}
-      </Text>
-      {message.detail && <Text dimColor>{`    ${message.detail}`}</Text>}
-      {message.error && <Text color="red" dimColor>{`    ${message.error}`}</Text>}
-    </Box>
+    <box flexDirection="column" marginLeft={4} flexShrink={0}>
+      <box flexDirection="row">
+        <text fg={color}>{`${glyph} `}</text>
+        <text fg={THEME.text} attributes={message.status === "running" ? DIM : undefined}>
+          {`${message.name} · ${message.status}`}
+        </text>
+      </box>
+      {message.detail && (
+        <text fg={THEME.muted} wrapMode="word">{`  ${message.detail}`}</text>
+      )}
+      {message.error && (
+        <text fg={THEME.error} wrapMode="word">{`  ${message.error}`}</text>
+      )}
+    </box>
   );
 }
 
@@ -29,25 +38,51 @@ function MessageBody({ message }: { message: ChatMessage }) {
   if (message.kind === "tool") return <ToolCall message={message} />;
   if (message.kind === "user") {
     return (
-      <Box flexDirection="column">
-        <Text color="cyan" dimColor>
-          {"❯ you"}
-        </Text>
-        <Text>{message.text}</Text>
-      </Box>
+      <box
+        flexDirection="column"
+        border={["left"]}
+        borderStyle="heavy"
+        borderColor={THEME.border}
+        paddingY={1}
+        paddingX={2}
+        marginY={1}
+        marginLeft={1}
+        flexShrink={0}
+      >
+        <text wrapMode="word">{message.text}</text>
+      </box>
     );
   }
   if (message.kind === "error") {
-    return <Text color="red">{`✗ ${message.text}`}</Text>;
+    return (
+      <box marginLeft={4} marginBottom={1} flexShrink={0}>
+        <text fg={THEME.error} wrapMode="word">{`✗ ${message.text}`}</text>
+      </box>
+    );
   }
   if (message.kind === "info") {
-    return <Text dimColor>{message.text}</Text>;
+    return (
+      <box marginLeft={4} marginBottom={1} flexShrink={0}>
+        <text fg={THEME.muted} attributes={DIM} wrapMode="word">
+          {message.text}
+        </text>
+      </box>
+    );
   }
-  return <Text>{message.text}</Text>;
+  return (
+    <box flexDirection="column" marginLeft={4} marginBottom={1} flexShrink={0}>
+      <text wrapMode="word">{message.text}</text>
+      {message.meta && (
+        <text fg={THEME.muted} attributes={DIM} marginTop={1} wrapMode="none">
+          {message.meta}
+        </text>
+      )}
+    </box>
+  );
 }
 
 export function messageHeight(message: ChatMessage, width: number): number {
-  const textWidth = Math.max(8, width - 2);
+  const textWidth = Math.max(8, width - 8);
   const lines = (text: string) =>
     text
       .split("\n")
@@ -59,7 +94,10 @@ export function messageHeight(message: ChatMessage, width: number): number {
   if (message.kind === "tool") {
     return 1 + (message.detail ? 1 : 0) + (message.error ? 1 : 0);
   }
-  return 1 + lines(message.text);
+  if (message.kind === "user") {
+    return lines(message.text) + 4;
+  }
+  return lines(message.text) + (message.kind === "assistant" ? 3 : 1);
 }
 
 export function visibleMessages(
@@ -90,12 +128,18 @@ export function MessageList({
 }) {
   const visible = visibleMessages(messages, width, height);
   return (
-    <Box flexDirection="column" width={width} height={height}>
+    <box
+      flexDirection="column"
+      width={width}
+      height={height}
+      overflow="hidden"
+      paddingX={1}
+    >
       {visible.map((message) => (
-        <Box key={message.id} flexDirection="column" marginBottom={1}>
+        <box key={message.id} flexDirection="column" flexShrink={0}>
           <MessageBody message={message} />
-        </Box>
+        </box>
       ))}
-    </Box>
+    </box>
   );
 }

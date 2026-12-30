@@ -5,15 +5,15 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/main.tsx",
-    "dev": "tsx watch src/main.tsx",
+    "dev": "node --watch --import tsx src/main.tsx",
     "build": "tsc",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "ink": "^8.0.0",
-    "ink-text-input": "^6.0.0",
+    "@opentui/core": "0.9.19",
+    "@opentui/react": "0.9.19",
     "ignore": "^5.3.2",
-    "react": "^19.3.1"
+    "react": "^19.2.7"
   },
   "devDependencies": {
     "@types/node": "^26.1.1",

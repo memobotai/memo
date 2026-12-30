@@ -106,6 +106,7 @@ async def agent_tool_events(
     computer_tool: ComputerSandboxTool | None = None,
     photon_tool: Any | None = None,
     telegram_tool: Any | None = None,
+    composio_tool: Any | None = None,
     permission_broker: PermissionBroker | None = None,
     permission_mode: str = "always_ask",
 ) -> AsyncIterator[dict[str, Any]]:
@@ -118,11 +119,13 @@ async def agent_tool_events(
     photon_names = getattr(photon_tool, "names", set())
     telegram_names = getattr(telegram_tool, "names", set())
     browser_name = getattr(browser_tool, "name", "browse_web")
+    composio_names = getattr(composio_tool, "names", set())
     names = {
         *computer_names,
         *({browser_name} if browser_tool is not None else set()),
         *photon_names,
         *telegram_names,
+        *composio_names,
     }
     definitions: list[dict[str, Any]] = []
     if browser_tool is not None:
@@ -139,6 +142,8 @@ async def agent_tool_events(
         definitions.extend(getattr(photon_tool, "responses_definitions", []))
     if telegram_tool is not None:
         definitions.extend(getattr(telegram_tool, "responses_definitions", []))
+    if composio_tool is not None:
+        definitions.extend(getattr(composio_tool, "responses_definitions", []))
     desktop_session_granted = False
     next_payload = {
         **payload,
@@ -224,6 +229,7 @@ async def agent_tool_events(
                     pending = permission_broker.create(
                         {
                             "kind": "computer_control",
+                            "tool": name,
                             "tool_call_id": call_id,
                             "command": (
                                 "View and control the Windows desktop for this task"
@@ -256,6 +262,8 @@ async def agent_tool_events(
                         result = await photon_tool.execute(name, arguments)
                     elif name in telegram_names and telegram_tool is not None:
                         result = await telegram_tool.execute(name, arguments)
+                    elif name in composio_names and composio_tool is not None:
+                        result = await composio_tool.execute(name, arguments)
                     elif name == browser_name and browser_tool is not None:
                         result = await browser_tool.execute(arguments)
                     elif computer_tool is None:
@@ -269,7 +277,13 @@ async def agent_tool_events(
                         )
                 except Exception as exc:  # noqa: BLE001 - report policy errors.
                     result = {"ok": False, "error": str(exc)}
-            image_url = result.pop("image_url", None)
+            image_url = result.pop("image_url", None) if isinstance(result, dict) else None
+            if isinstance(result, dict) and "ok" in result:
+                is_error = not bool(result.get("ok"))
+            elif isinstance(result, dict):
+                is_error = bool(result.get("error")) or result.get("successful") is False
+            else:
+                is_error = False
             if isinstance(image_url, str):
                 screenshots.append(
                     {
@@ -285,7 +299,7 @@ async def agent_tool_events(
                     "name": name,
                     "arguments": arguments,
                     "result": result,
-                    "is_error": not bool(result.get("ok")),
+                    "is_error": is_error,
                 },
             }
             outputs.append(

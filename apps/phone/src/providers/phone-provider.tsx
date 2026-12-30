@@ -9,7 +9,7 @@ import {
 } from "@/src/gateway-auth";
 import {
   agentInputFromProfile,
-  createDefaultMemoAgent,
+  createEmptyAgent,
   normalizeBotSettings,
   toGatewayAgentPayload,
   type AgentInput,
@@ -68,7 +68,7 @@ type PhoneState = Readonly<{
   duplicateAgent: (agentId: string) => Promise<PhoneAgent>;
 }>;
 
-const fallbackAgent: PhoneAgent = createDefaultMemoAgent();
+const fallbackAgent: PhoneAgent = createEmptyAgent();
 
 const DEFAULT_GATEWAY_URL = "http://127.0.0.1:4010";
 const PhoneContext = createContext<PhoneState | null>(null);
@@ -162,9 +162,7 @@ function mergeAgentList(
   parsed: readonly PhoneAgent[],
 ): readonly PhoneAgent[] | null {
   if (!parsed.length) return null;
-  const memo = parsed.find((agent) => agent.id === "memo") ?? fallbackAgent;
-  const others = parsed.filter((agent) => agent.id !== "memo");
-  return [memo, ...others];
+  return parsed;
 }
 
 const AGENT_KEY = "memo.phone.active-agent";
@@ -292,12 +290,10 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
     Record<string, GatewayStatus>
   >({});
   const [hydrated, setHydrated] = useState(false);
-  const [agents, setAgents] = useState<readonly PhoneAgent[]>([fallbackAgent]);
-  const [models, setModels] = useState<readonly string[]>([
-    fallbackAgent.model,
-  ]);
-  const [activeAgentId, setActiveAgentId] = useState("memo");
-  const [activeModel, setActiveModel] = useState(fallbackAgent.model);
+  const [agents, setAgents] = useState<readonly PhoneAgent[]>([]);
+  const [models, setModels] = useState<readonly string[]>([]);
+  const [activeAgentId, setActiveAgentId] = useState("");
+  const [activeModel, setActiveModel] = useState("");
 
   const activeComputer =
     computers.find((computer) => computer.id === activeComputerId) ??
@@ -387,8 +383,8 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
         if (active && revokedIds.has(active.id)) {
           const nextActive = remaining[0] ?? null;
           setActiveComputerId(nextActive?.id ?? null);
-          setAgents([fallbackAgent]);
-          setModels([fallbackAgent.model]);
+          setAgents([]);
+          setModels([]);
           if (nextActive) {
             setPairedGatewayToken(nextActive.token);
             await AsyncStorage.setItem(ACTIVE_COMPUTER_KEY, nextActive.id);
@@ -573,8 +569,8 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
         ...current,
         [computer.id]: current[computer.id] ?? "checking",
       }));
-      setAgents([fallbackAgent]);
-      setModels([fallbackAgent.model]);
+      setAgents([]);
+      setModels([]);
       await AsyncStorage.setItem(ACTIVE_COMPUTER_KEY, computer.id);
       await AsyncStorage.setItem(GATEWAY_URL_KEY, computer.gatewayUrl);
       await AsyncStorage.setItem(GATEWAY_TOKEN_STORAGE_KEY, computer.token);
@@ -598,8 +594,8 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
       if (activeComputer?.id === computerId) {
         const nextActive = remaining[0] ?? null;
         setActiveComputerId(nextActive?.id ?? null);
-        setAgents([fallbackAgent]);
-        setModels([fallbackAgent.model]);
+        setAgents([]);
+        setModels([]);
         if (nextActive) {
           setPairedGatewayToken(nextActive.token);
           await AsyncStorage.setItem(ACTIVE_COMPUTER_KEY, nextActive.id);
@@ -681,8 +677,8 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
         ...current,
         [computer.id]: "checking",
       }));
-      setAgents([fallbackAgent]);
-      setModels([fallbackAgent.model]);
+      setAgents([]);
+      setModels([]);
     },
     [activeComputer, computers],
   );
@@ -710,16 +706,10 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
         activeComputer.gatewayUrl,
       );
       if (!created) throw new Error("The gateway returned an invalid agent.");
-      setAgents((current) => {
-        const memo = current.find((item) => item.id === "memo") ?? fallbackAgent;
-        return [
-          memo,
-          ...current.filter(
-            (item) => item.id !== "memo" && item.id !== created.id,
-          ),
-          created,
-        ];
-      });
+      setAgents((current) => [
+        ...current.filter((item) => item.id !== created.id),
+        created,
+      ]);
       setActiveAgentId(created.id);
       void AsyncStorage.setItem(AGENT_KEY, created.id);
       if (created.model) {
@@ -774,9 +764,6 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const deleteAgent = useCallback(
     async (agentId: string) => {
-      if (agentId === "memo") {
-        throw new Error("The built-in Memo agent cannot be deleted.");
-      }
       if (!activeComputer) throw new Error("Connect to a computer first.");
       const client = agentClient(activeComputer);
       let response;
@@ -792,17 +779,19 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
           gatewayResponseError(response.data, "Could not delete agent."),
         );
       }
-      setAgents((current) => {
-        const remaining = current.filter((item) => item.id !== agentId);
-        const memo = remaining.find((item) => item.id === "memo") ?? fallbackAgent;
-        return [memo, ...remaining.filter((item) => item.id !== "memo")];
-      });
+      const remaining = agents.filter((item) => item.id !== agentId);
+      setAgents(remaining);
       if (activeAgentId === agentId) {
-        const memo = agents.find((item) => item.id === "memo") ?? fallbackAgent;
-        setActiveAgentId("memo");
-        setActiveModel(memo.model);
-        void AsyncStorage.setItem(AGENT_KEY, "memo");
-        void AsyncStorage.setItem(MODEL_KEY, memo.model);
+        const next = remaining[0];
+        setActiveAgentId(next?.id ?? "");
+        setActiveModel(next?.model ?? "");
+        if (next) {
+          void AsyncStorage.setItem(AGENT_KEY, next.id);
+          void AsyncStorage.setItem(MODEL_KEY, next.model);
+        } else {
+          void AsyncStorage.removeItem(AGENT_KEY);
+          void AsyncStorage.removeItem(MODEL_KEY);
+        }
       }
     },
     [activeComputer, activeAgentId, agents],
@@ -810,9 +799,7 @@ export function PhoneProvider({ children }: Readonly<{ children: ReactNode }>) {
 
   const duplicateAgent = useCallback(
     async (agentId: string) => {
-      const source =
-        agents.find((item) => item.id === agentId) ??
-        (agentId === "memo" ? fallbackAgent : undefined);
+      const source = agents.find((item) => item.id === agentId);
       if (!source) throw new Error("Agent not found.");
       const names = new Set(
         agents.map((item) => item.name.trim().toLowerCase()),

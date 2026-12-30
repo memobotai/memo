@@ -208,7 +208,7 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
                             ),
                         );
                       },
-                      disabled: agent.isChiefOfStaff || agent.id === "memo",
+                      disabled: Boolean(agent.isChiefOfStaff),
                     },
                     {
                       label: "Duplicate",
@@ -395,7 +395,7 @@ export function BotSettingsPanel({ initialAgentId, hideProfileList }: { initialA
               <input
                 type="checkbox"
                 checked={editingAgent.isChiefOfStaff === true}
-                disabled={editingAgent.id === "memo"}
+                disabled={false}
                 onChange={(event) =>
                   void updateAgentChiefOfStaff(
                     editingAgent.id,

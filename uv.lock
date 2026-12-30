@@ -764,6 +764,7 @@ dependencies = [
     { name = "ruff" },
     { name = "silero-vad" },
     { name = "sounddevice" },
+    { name = "stagehand" },
     { name = "textual", extra = ["syntax"] },
     { name = "torch", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.11.0+cu128", source = { registry = "https://download.pytorch.org/whl/cu128" }, marker = "sys_platform != 'darwin'" },
@@ -798,6 +799,7 @@ requires-dist = [
     { name = "ruff", specifier = ">=0.16.0" },
     { name = "silero-vad", specifier = ">=6.2.1" },
     { name = "sounddevice", specifier = ">=0.5.2" },
+    { name = "stagehand", specifier = ">=3.23.1" },
     { name = "textual", extras = ["syntax"], specifier = ">=8.2.8" },
     { name = "torch", marker = "sys_platform != 'darwin'", specifier = "==2.11.0", index = "https://download.pytorch.org/whl/cu128" },
     { name = "torch", marker = "sys_platform == 'darwin'", specifier = "==2.11.0" },
@@ -1681,6 +1683,26 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d3/91/bb331f0a43e04d950a710f402a0986a54147a35818df0e1658551c8d12e1/spinners-0.0.24.tar.gz", hash = "sha256:1eb6aeb4781d72ab42ed8a01dcf20f3002bf50740d7154d12fb8c9769bf9e27f", size = 5308, upload-time = "2020-02-19T21:42:32.326Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9f/8e/3310207a68118000ca27ac878b8386123628b335ecb3d4bec4743357f0d1/spinners-0.0.24-py3-none-any.whl", hash = "sha256:2fa30d0b72c9650ad12bbe031c9943b8d441e41b4f5602b0ec977a19f3290e98", size = 5499, upload-time = "2020-02-19T21:42:30.876Z" },
+]
+
+[[package]]
+name = "stagehand"
+version = "3.23.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio" },
+    { name = "distro" },
+    { name = "httpx" },
+    { name = "pydantic" },
+    { name = "sniffio" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/16/8c/0d27e237922a32b5a79cdd1a8038264a83f67a900477d3b91b254fceb3a9/stagehand-3.23.1.tar.gz", hash = "sha256:7696ec5f4d6fadf4f347337af7689d9dc3239a50a3fbc14826e0e6ed501629ce", size = 290700, upload-time = "2026-10-23T22:51:09.776Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/16/27/6021ce0f6dbaa032bd0d25ff32d8420dc0ea8a6f152b42ea9115a7932a51/stagehand-3.23.1-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:c2439dd4d7a2c44ddcf88bfe8a8cbd9131b88948522b26ea4e9e9b0410086115", size = 43896678, upload-time = "2026-10-23T22:50:57.032Z" },
+    { url = "https://files.pythonhosted.org/packages/24/1c/4c1419019c273d0df9c7c68f3dcd86a45a7e61f1552b5078c10d60359e64/stagehand-3.23.1-py3-none-macosx_11_0_arm64.whl", hash = "sha256:ae1a9be3b28553214e0ae8f44a9f498dbc041e743311339f23b40fc2bf32f1f9", size = 42531959, upload-time = "2026-10-23T22:51:07.607Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/7f/2fda6d043219708894f5874d684b6daf41d557b84fe432e675be1c324533/stagehand-3.23.1-py3-none-manylinux2014_x86_64.whl", hash = "sha256:eba9f70712215a62fa0f6bbb60ac268ff93bb961fb279eaacab5b09323602f95", size = 46433694, upload-time = "2026-10-23T22:51:13.722Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/68/5b21d5e6cd1367ad4ca3a767b5719dc8c57e7bd7c2d17ffc8ac5d892fefe/stagehand-3.23.1-py3-none-win_amd64.whl", hash = "sha256:1bf02c668a7155df9f989c222435d28137d29690ca4f43a4ed2befe18cc3295c", size = 38053414, upload-time = "2026-10-23T22:51:02.437Z" },
 ]
 
 [[package]]

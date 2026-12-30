@@ -15,7 +15,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket
+from fastapi import (
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Request,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -29,7 +38,11 @@ from utils.messages.photon import (
     normalize_allowlist,
     sender_is_allowed,
 )
-from utils.messages.photon_sync import PhotonChatSync, load_agent_groups
+from utils.messages.photon_sync import (
+    PhotonChatSync,
+    load_agent_groups,
+    reset_photon_thread,
+)
 from utils.messages.telegram import (
     TelegramError,
     TelegramEventStream,
@@ -38,7 +51,10 @@ from utils.messages.telegram import (
     sender_is_allowed as telegram_sender_is_allowed,
     split_text as split_telegram_text,
 )
-from utils.messages.telegram_sync import TelegramChatSync
+from utils.messages.telegram_sync import (
+    TelegramChatSync,
+    reset_telegram_thread,
+)
 from utils.provider_transport import PROVIDERS, close_http_client
 from utils.bots import (
     agent_bot,
@@ -46,6 +62,7 @@ from utils.bots import (
     bot_slug as store_bot_slug,
 )
 from utils.browser.main import ensure_agent_browser
+from utils.browser.stagehand_browser import close_shared_browser, get_shared_browser
 from utils.gateway.realtime import proxy_realtime_websocket
 from utils.tools.browser import BrowserUseTool
 from utils.tools.computer import ComputerSandboxTool
@@ -58,7 +75,7 @@ from utils.tools.stt import STT as LocalWhisperSTT
 from utils.tools.tts import TTS as LocalPocketTTS
 
 from .access_log import QuietPathAccessLogFilter
-from .agents import DEFAULT_AGENT, AgentStore
+from .agents import AgentStore
 from .auth import (
     GatewayAuthMiddleware,
     create_device_token,
@@ -150,6 +167,27 @@ COMPUTER_TARGET_CHOICES: tuple[tuple[str, str], ...] = (
     ("vps", "VPS"),
     ("browser", "Browser"),
 )
+
+PERMISSION_MODE_CHOICES: tuple[tuple[str, str], ...] = (
+    ("always_ask", "Always ask"),
+    ("approve_for_me", "Approve for me"),
+    ("full_access", "Full access"),
+)
+
+_PERMISSION_MODE_ALIASES: dict[str, str] = {
+    "always ask": "always_ask",
+    "always_ask": "always_ask",
+    "ask": "always_ask",
+    "default": "always_ask",
+    "approve for me": "approve_for_me",
+    "approve_for_me": "approve_for_me",
+    "approve": "approve_for_me",
+    "auto": "approve_for_me",
+    "full access": "full_access",
+    "full_access": "full_access",
+    "full": "full_access",
+    "never ask": "full_access",
+}
 
 PICKER_PAGE_SIZE = 8
 
@@ -350,6 +388,7 @@ def create_app(
     photon_pending_group_picks: dict[str, dict[str, Any]] = {}
     photon_pending_model_picks: dict[str, dict[str, Any]] = {}
     photon_pending_computer_picks: dict[str, dict[str, Any]] = {}
+    photon_pending_permission_picks: dict[str, dict[str, Any]] = {}
     photon_pending_permissions: dict[str, dict[str, Any]] = {}
     photon_reply_counters: dict[str, int] = {}
     telegram_tool = TelegramTool()
@@ -362,6 +401,7 @@ def create_app(
     telegram_pending_group_picks: dict[str, dict[str, Any]] = {}
     telegram_pending_model_picks: dict[str, dict[str, Any]] = {}
     telegram_pending_computer_picks: dict[str, dict[str, Any]] = {}
+    telegram_pending_permission_picks: dict[str, dict[str, Any]] = {}
     telegram_pending_permissions: dict[str, dict[str, Any]] = {}
     telegram_reply_counters: dict[str, int] = {}
     computer_tools: dict[str, ComputerSandboxTool] = {}
@@ -440,21 +480,12 @@ def create_app(
         )
         allow_browser = allow_browser and "browser" in allowed_tools
         allow_computer = allow_computer and "computer" in allowed_tools
-        if agent.get("composioEnabled") and "integrations" in allowed_tools:
-            user_id, toolkits = _composio_scope(
-                {
-                    "user_id": agent.get("composioUserId"),
-                    "toolkits": agent.get("composioToolkits", []),
-                }
-            )
-            return await composio_tool_turn(
-                sdk,
-                payload,
-                composio,
-                user_id,
-                toolkits,
-                allowed_tools=agent.get("allowedComposioTools", ["*"]),
-            )
+        is_cli_runner = getattr(sdk, "backend_id", None) is not None
+        composio_enabled = (
+            agent.get("composioEnabled")
+            and "integrations" in allowed_tools
+            and not is_cli_runner
+        )
         computer_target = (
             agent.get("computerTarget", "host")
             if isinstance(agent, dict)
@@ -475,19 +506,53 @@ def create_app(
             and isinstance(agent, dict)
             and agent_has_telegram(agent)
         )
-        if allow_browser or computer_enabled or photon_enabled or telegram_enabled:
+        permission_mode = agent.get("permissionMode", "always_ask") or "always_ask"
+        browser_tool = web_tool if allow_browser else None
+        active_computer = (
+            computer_for(payload) if computer_enabled else None
+        )
+        active_photon = photon_tool if photon_enabled else None
+        active_telegram = telegram_tool if telegram_enabled else None
+        broker = approvals if interactive_permissions else None
+        if composio_enabled:
+            user_id, toolkits = _composio_scope(
+                {
+                    "user_id": agent.get("composioUserId"),
+                    "toolkits": agent.get("composioToolkits", []),
+                }
+            )
+            return await composio_tool_turn(
+                sdk,
+                payload,
+                composio,
+                user_id,
+                toolkits,
+                allowed_tools=agent.get("allowedComposioTools", ["*"]),
+                browser_tool=browser_tool,
+                computer_tool=active_computer,
+                photon_tool=active_photon,
+                telegram_tool=active_telegram,
+                permission_broker=broker,
+                permission_mode=permission_mode,
+            )
+        if (
+            allow_browser
+            or computer_enabled
+            or photon_enabled
+            or telegram_enabled
+        ):
             from .sdk import SDKResponseStream
 
             return SDKResponseStream(
                 agent_tool_events(
                     sdk,
                     payload,
-                    browser_tool=web_tool if allow_browser else None,
-                    computer_tool=computer_for(payload) if computer_enabled else None,
-                    photon_tool=photon_tool if photon_enabled else None,
-                    telegram_tool=telegram_tool if telegram_enabled else None,
-                    permission_broker=(approvals if interactive_permissions else None),
-                    permission_mode=agent.get("permissionMode", "always_ask"),
+                    browser_tool=browser_tool,
+                    computer_tool=active_computer,
+                    photon_tool=active_photon,
+                    telegram_tool=active_telegram,
+                    permission_broker=broker,
+                    permission_mode=permission_mode,
                 )
             )
         return await sdk.responses(payload)
@@ -659,11 +724,7 @@ def create_app(
             )
 
     def photon_bots() -> list[dict[str, Any]]:
-        return [
-            agent
-            for agent in agents.list()
-            if agent.get("id") != DEFAULT_AGENT["id"]
-        ]
+        return agents.list()
 
     def photon_selection_raw() -> str:
         return (
@@ -1083,7 +1144,11 @@ def create_app(
                         if isinstance(permission, dict):
                             permission_id = permission.get("id")
                             call_id = str(permission.get("tool_call_id") or "")
-                            tool_name = tool_names.get(call_id, "tool")
+                            tool_name = str(
+                                permission.get("tool")
+                                or tool_names.get(call_id)
+                                or "tool"
+                            )
                             if isinstance(permission_id, str) and permission_id:
                                 turn_permissions.add(permission_id)
                                 photon_pending_permissions[permission_id] = {
@@ -1229,6 +1294,7 @@ def create_app(
             photon_pending_group_picks.pop(space_id, None)
             photon_pending_model_picks.pop(space_id, None)
             photon_pending_computer_picks.pop(space_id, None)
+            photon_pending_permission_picks.pop(space_id, None)
             pending_for_space = photon_pending_approvals.pop(space_id, None)
             if pending_for_space:
                 permission_id = str(
@@ -1263,6 +1329,8 @@ def create_app(
                 "/group — list groups and pick one by number\n"
                 "/model — list models and pick one, or /model <name>\n"
                 "/computer — pick the computer to use\n"
+                "/permission — pick the permission mode\n"
+                "/new — start a new thread\n"
                 "/approve — approve the waiting tool\n"
                 "/decline — decline the waiting tool\n"
                 "/stop — stop the current task\n"
@@ -1454,6 +1522,63 @@ def create_app(
                 f"✅: Photon now uses the computer {computer_target_label(target)}."
             )
             return
+        if command == "/permission":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_mode = str(
+                _bot_agent(current_bot).get("permissionMode") or "always_ask"
+            )
+            if not query:
+                pick_ids = [value for value, _ in PERMISSION_MODE_CHOICES]
+                pick_labels = [
+                    f"{label}{' — current' if value == current_mode else ''}"
+                    for value, label in PERMISSION_MODE_CHOICES
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "🔐 Pick a Photon permission mode:", pick_ids, pick_labels
+                )
+                if space_id:
+                    photon_pending_permission_picks[space_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(page_text)
+                return
+            target = resolve_permission_mode(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No permission mode matches \"{query}\". Send /permission to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_permission, current_bot, target
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the permission mode: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Photon now uses the permission mode "
+                f"{permission_mode_label(target)}."
+            )
+            return
+        if command == "/new":
+            clear_pending_picks()
+            thread_id = (
+                await asyncio.to_thread(reset_photon_thread, message)
+                if space_id
+                else ""
+            )
+            if thread_id:
+                await reply_command("🆕: Started a new thread.")
+            else:
+                await reply_command("🤷: Could not start a new thread.")
+            return
         if command == "/status":
             group = photon_selected_group()
             bot = photon_agent()
@@ -1473,14 +1598,22 @@ def create_app(
             computer_line = computer_target_label(
                 str(bot.get("computerTarget") or "host") if bot else "host"
             )
+            permission_line = (
+                permission_mode_label(
+                    str(_bot_agent(bot).get("permissionMode") or "always_ask")
+                )
+                if bot
+                else "none"
+            )
             await reply_command(
                 "📡 Photon status\n"
                 f"{target_line}\n"
                 f"Model: {model_line}\n"
                 f"Computer: {computer_line}\n"
+                f"Permission mode: {permission_line}\n"
                 f"Allowed senders: {len(allowed) if allowed else 'everyone'}\n"
                 f"Listening: {'yes' if listening else 'no'}\n"
-                "Change it in Memo Settings → API keys, or with /bot, /group, /model, or /computer."
+                "Change it in Memo Settings → API keys, or with /bot, /group, /model, /computer, or /permission."
             )
             return
         if command == "/stop":
@@ -1633,6 +1766,42 @@ def create_app(
                 f"{computer_target_label(chosen_target)}."
             )
             return
+        permission_state = (
+            photon_pending_permission_picks.get(space_id)
+            if space_id and not command
+            else None
+        )
+        if permission_state is not None:
+            if picker_page_command(permission_state, text):
+                _, page_text = render_picker_page(permission_state)
+                await reply_command(page_text)
+                return
+            chosen_mode = picker_choice(permission_state, text)
+            if chosen_mode is None:
+                _, page_text = render_picker_page(permission_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            current_bot = photon_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_permission, current_bot, chosen_mode
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the permission mode: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Photon now uses the permission mode "
+                f"{permission_mode_label(chosen_mode)}."
+            )
+            return
         if pending is not None:
             bot_id = active_bot_id
             await asyncio.to_thread(
@@ -1751,11 +1920,7 @@ def create_app(
             )
 
     def telegram_bots() -> list[dict[str, Any]]:
-        return [
-            agent
-            for agent in agents.list()
-            if agent.get("id") != DEFAULT_AGENT["id"]
-        ]
+        return agents.list()
 
     def telegram_selection_raw() -> str:
         return (
@@ -1914,8 +2079,6 @@ def create_app(
             (item for item in agents.list() if item.get("id") == agent_id),
             None,
         )
-        if current is None and agent_id == DEFAULT_AGENT["id"]:
-            current = {**DEFAULT_AGENT}
         patch: dict[str, Any] = {"model": value}
         if current is not None:
             patch["bot"] = {**agent_bot(current), "model": value}
@@ -1944,6 +2107,36 @@ def create_app(
     def computer_target_label(target: str) -> str:
         return dict(COMPUTER_TARGET_CHOICES).get(target, target)
 
+    def resolve_permission_mode(query: str) -> str | None:
+        lowered = " ".join(query.strip().lower().replace("-", " ").split())
+        if not lowered:
+            return None
+        target = _PERMISSION_MODE_ALIASES.get(lowered)
+        if target is not None:
+            return target
+        for value, label in PERMISSION_MODE_CHOICES:
+            if lowered == label.lower() or lowered == value:
+                return value
+        return None
+
+    def apply_bot_permission(bot: dict[str, Any], mode: str) -> dict[str, Any]:
+        agent_id = str(bot.get("id") or "").strip()
+        if not agent_id:
+            raise ValueError("The bot has no agent id.")
+        if mode not in {value for value, _ in PERMISSION_MODE_CHOICES}:
+            raise ValueError(f"Unknown permission mode: {mode}")
+        current = next(
+            (item for item in agents.list() if item.get("id") == agent_id),
+            None,
+        )
+        patch: dict[str, Any] = {"permissionMode": mode}
+        if current is not None:
+            patch["bot"] = {**agent_bot(current), "permissionMode": mode}
+        return agents.update(agent_id, patch)
+
+    def permission_mode_label(mode: str) -> str:
+        return dict(PERMISSION_MODE_CHOICES).get(mode, mode)
+
     def telegram_chat_id(message: dict[str, Any]) -> str:
         chat = message.get("chat") if isinstance(message.get("chat"), dict) else {}
         value = chat.get("id")
@@ -1957,6 +2150,7 @@ def create_app(
             "group": telegram_pending_group_picks,
             "model": telegram_pending_model_picks,
             "computer": telegram_pending_computer_picks,
+            "permission": telegram_pending_permission_picks,
         }
 
     def telegram_approval_keyboard() -> dict[str, Any]:
@@ -2278,7 +2472,11 @@ def create_app(
                         if isinstance(permission, dict):
                             permission_id = permission.get("id")
                             call_id = str(permission.get("tool_call_id") or "")
-                            tool_name = tool_names.get(call_id, "tool")
+                            tool_name = str(
+                                permission.get("tool")
+                                or tool_names.get(call_id)
+                                or "tool"
+                            )
                             if isinstance(permission_id, str) and permission_id:
                                 turn_permissions.add(permission_id)
                                 telegram_pending_permissions[permission_id] = {
@@ -2544,6 +2742,18 @@ def create_app(
                         "✅: Telegram now uses the computer "
                         f"{computer_target_label(chosen_id)}."
                     )
+                elif kind == "permission":
+                    current_bot = telegram_agent()
+                    if not current_bot:
+                        raise ValueError("No bot is selected.")
+                    await asyncio.to_thread(
+                        apply_bot_permission, current_bot, chosen_id
+                    )
+                    clear_telegram_picks(chat_id)
+                    reply_text = (
+                        "✅: Telegram now uses the permission mode "
+                        f"{permission_mode_label(chosen_id)}."
+                    )
                 else:
                     raise ValueError("Unknown picker.")
             except (ValueError, KeyError) as exc:
@@ -2622,6 +2832,7 @@ def create_app(
             telegram_pending_group_picks.pop(chat_id, None)
             telegram_pending_model_picks.pop(chat_id, None)
             telegram_pending_computer_picks.pop(chat_id, None)
+            telegram_pending_permission_picks.pop(chat_id, None)
             pending_for_chat = telegram_pending_approvals.pop(chat_id, None)
             if pending_for_chat:
                 permission_id = str(
@@ -2656,6 +2867,8 @@ def create_app(
                 "/group — list groups and pick one by number\n"
                 "/model — list models and pick one, or /model <name>\n"
                 "/computer — pick the computer to use\n"
+                "/permission — pick the permission mode\n"
+                "/new — start a new thread\n"
                 "/approve — approve the waiting tool\n"
                 "/decline — decline the waiting tool\n"
                 "/stop — stop the current task\n"
@@ -2861,6 +3074,70 @@ def create_app(
                 f"{computer_target_label(target)}."
             )
             return
+        if command == "/permission":
+            query = command_text.split(maxsplit=1)[1].strip() if " " in command_text else ""
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            current_mode = str(
+                _bot_agent(current_bot).get("permissionMode") or "always_ask"
+            )
+            if not query:
+                pick_ids = [value for value, _ in PERMISSION_MODE_CHOICES]
+                pick_labels = [
+                    f"{label}{' — current' if value == current_mode else ''}"
+                    for value, label in PERMISSION_MODE_CHOICES
+                ]
+                clear_pending_picks()
+                state = picker_state(
+                    "🔐 Pick a Telegram permission mode:",
+                    pick_ids,
+                    pick_labels,
+                )
+                if chat_id:
+                    telegram_pending_permission_picks[chat_id] = state
+                _, page_text = render_picker_page(state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard(
+                        "permission", state
+                    ),
+                )
+                return
+            target = resolve_permission_mode(query)
+            if target is None:
+                await reply_command(
+                    f"❓ No permission mode matches \"{query}\". Send /permission to see the list."
+                )
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_permission, current_bot, target
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the permission mode: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Telegram now uses the permission mode "
+                f"{permission_mode_label(target)}."
+            )
+            return
+        if command == "/new":
+            clear_pending_picks()
+            thread_id = (
+                await asyncio.to_thread(reset_telegram_thread, message)
+                if chat_id
+                else ""
+            )
+            if thread_id:
+                await reply_command("🆕: Started a new thread.")
+            else:
+                await reply_command("🤷: Could not start a new thread.")
+            return
         if command == "/status":
             group = telegram_selected_group()
             bot = telegram_agent()
@@ -2880,14 +3157,22 @@ def create_app(
             computer_line = computer_target_label(
                 str(bot.get("computerTarget") or "host") if bot else "host"
             )
+            permission_line = (
+                permission_mode_label(
+                    str(_bot_agent(bot).get("permissionMode") or "always_ask")
+                )
+                if bot
+                else "none"
+            )
             await reply_command(
                 "📡 Telegram status\n"
                 f"{target_line}\n"
                 f"Model: {model_line}\n"
                 f"Computer: {computer_line}\n"
+                f"Permission mode: {permission_line}\n"
                 f"Allowed senders: {len(allowed) if allowed else 'everyone'}\n"
                 f"Listening: {'yes' if listening else 'no'}\n"
-                "Change it in Memo Settings → API keys, or with /bot, /group, /model, or /computer."
+                "Change it in Memo Settings → API keys, or with /bot, /group, /model, /computer, or /permission."
             )
             return
         if command == "/stop":
@@ -3054,6 +3339,47 @@ def create_app(
             await reply_command(
                 "✅: Telegram now uses the computer "
                 f"{computer_target_label(chosen_target)}."
+            )
+            return
+        permission_state = (
+            telegram_pending_permission_picks.get(chat_id)
+            if chat_id and not command
+            else None
+        )
+        if permission_state is not None:
+            if picker_page_command(permission_state, text):
+                _, page_text = render_picker_page(permission_state)
+                await reply_command(
+                    page_text,
+                    reply_markup=telegram_picker_keyboard(
+                        "permission", permission_state
+                    ),
+                )
+                return
+            chosen_mode = picker_choice(permission_state, text)
+            if chosen_mode is None:
+                _, page_text = render_picker_page(permission_state)
+                await reply_command(
+                    f"⚠️ Please reply with a number or next/prev.\n{page_text}"
+                )
+                return
+            current_bot = telegram_agent()
+            if not current_bot:
+                await reply_command("🤷: No bot is selected.")
+                return
+            try:
+                await asyncio.to_thread(
+                    apply_bot_permission, current_bot, chosen_mode
+                )
+            except (ValueError, KeyError) as exc:
+                await reply_command(
+                    f"⚠️: Could not change the permission mode: {exc}"
+                )
+                return
+            clear_pending_picks()
+            await reply_command(
+                "✅: Telegram now uses the permission mode "
+                f"{permission_mode_label(chosen_mode)}."
             )
             return
         if pending is not None:
@@ -3228,6 +3554,12 @@ def create_app(
             telegram_chat_tasks.clear()
             cancel_speech_release()
             await release_owned_speech_models()
+            try:
+                await close_shared_browser()
+            except Exception:
+                logging.getLogger("memo.browser").debug(
+                    "Browser shutdown failed.", exc_info=True
+                )
             await close_http_client()
             approvals.cancel_all()
             access_logger.removeFilter(quiet_health_logs)
@@ -3967,42 +4299,54 @@ def create_app(
                         status_code=422, detail="query is required."
                     )
                 try:
-                    session = await asyncio.to_thread(
-                        composio.create_session, user_id, toolkits
-                    )
-                    tools = await asyncio.to_thread(session.tools)
+                    search_tools = getattr(composio, "search_tools", None)
+                    if callable(search_tools):
+                        matches = await asyncio.to_thread(
+                            search_tools,
+                            user_id,
+                            toolkits,
+                            query,
+                            None
+                            if "*" in allowed_composio
+                            else sorted(allowed_composio),
+                        )
+                    else:
+                        session = await asyncio.to_thread(
+                            composio.create_session, user_id, toolkits
+                        )
+                        tools = await asyncio.to_thread(session.tools)
+                        if not isinstance(tools, list):
+                            raise RuntimeError(
+                                "Composio returned an invalid tool collection."
+                            )
+
+                        def _composio_name(item: object) -> str:
+                            if not isinstance(item, dict):
+                                return ""
+                            function = item.get("function", item)
+                            if not isinstance(function, dict):
+                                return ""
+                            name = function.get("name")
+                            return name if isinstance(name, str) else ""
+
+                        if "*" not in allowed_composio:
+                            tools = [
+                                item
+                                for item in tools
+                                if _composio_name(item) in allowed_composio
+                            ]
+                        query_lower = query.lower()
+                        matches = [
+                            item
+                            for item in tools
+                            if query_lower in json.dumps(item).lower()
+                        ]
                 except Exception as exc:
                     raise HTTPException(
                         status_code=502,
                         detail=f"Could not search connected apps: {exc}",
                     ) from exc
-                if not isinstance(tools, list):
-                    raise HTTPException(
-                        status_code=502,
-                        detail="Composio returned an invalid tool collection.",
-                    )
-
-                def _composio_name(item: object) -> str:
-                    if not isinstance(item, dict):
-                        return ""
-                    function = item.get("function", item)
-                    if not isinstance(function, dict):
-                        return ""
-                    name = function.get("name")
-                    return name if isinstance(name, str) else ""
-
-                if "*" not in allowed_composio:
-                    tools = [
-                        item
-                        for item in tools
-                        if _composio_name(item) in allowed_composio
-                    ]
-                query_lower = query.lower()
-                matches = [
-                    item
-                    for item in tools
-                    if query_lower in json.dumps(item).lower()
-                ][:10]
+                matches = matches[:10]
                 return {"result": {"tools": matches, "count": len(matches)}}
 
             slug = arguments.get("slug")
@@ -4116,9 +4460,13 @@ def create_app(
         command = payload.get("command")
         if not isinstance(command, str) or not command.strip():
             command = "View and control the desktop for this task"
+        tool_name = payload.get("tool")
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            tool_name = "tool"
         pending = approvals.create(
             {
                 "kind": "computer_control",
+                "tool": tool_name.strip(),
                 "tool_call_id": str(
                     payload.get("tool_call_id") or f"mcp_{uuid.uuid4().hex}"
                 ),
@@ -4592,6 +4940,11 @@ def create_app(
             "isChiefOfStaff": bot.get("isChiefOfStaff") is True,
             "allowedTools": config.get("allowedTools")
             or ["browser", "computer", "integrations"],
+            "composioEnabled": "integrations"
+            in (
+                config.get("allowedTools")
+                or ["browser", "computer", "integrations"]
+            ),
             "permissionMode": config.get("permissionMode") or "always_ask",
             "allowedComposioTools": config.get("allowedComposioTools") or ["*"],
             "allowedMcpServers": config.get("allowedMcpServers") or [],
@@ -4643,6 +4996,82 @@ def create_app(
             ]
         _check_payload(payload)
         return await _chat_reply(payload, request)
+
+    @app.post("/v1/browser/tool")
+    async def browser_tool_call(request: Request):
+        """Run browse_web against the shared Stagehand browser from any client."""
+
+        payload = await _read_payload(request)
+        arguments = payload.get("arguments")
+        if arguments is None:
+            arguments = {"task": payload.get("task")}
+        if not isinstance(arguments, dict):
+            raise HTTPException(
+                status_code=422, detail="arguments must be an object."
+            )
+        try:
+            return await web_tool.execute(arguments)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    @app.post("/v1/browser/panel/start")
+    async def browser_panel_start():
+        try:
+            state = await get_shared_browser().panel_start()
+        except Exception as exc:
+            logging.getLogger("memo.browser").warning(
+                "Browser start failed.", exc_info=True
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc) or "Could not start the browser.",
+            ) from exc
+        return {"ok": True, **state}
+
+    @app.post("/v1/browser/panel/command")
+    async def browser_panel_command(request: Request):
+        payload = await _read_payload(request)
+        command = payload.get("command")
+        value = payload.get("value")
+        if not isinstance(command, str) or command not in {
+            "navigate",
+            "back",
+            "forward",
+            "reload",
+            "home",
+        }:
+            raise HTTPException(status_code=400, detail="Unknown browser command.")
+        try:
+            state = await get_shared_browser().panel_command(command, value)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            logging.getLogger("memo.browser").warning(
+                "Browser command failed: %s", command, exc_info=True
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=str(exc) or "The browser action failed.",
+            ) from exc
+        return {"ok": True, **state}
+
+    @app.websocket("/v1/browser/panel/stream")
+    async def browser_panel_stream(websocket: WebSocket) -> None:
+        await websocket.accept()
+        try:
+            await get_shared_browser().stream_websocket(websocket)
+        except WebSocketDisconnect:
+            pass
+        except Exception as exc:
+            logging.getLogger("memo.browser").debug(
+                "Browser stream ended: %s", exc
+            )
+            try:
+                await websocket.close(1011)
+            except Exception:
+                pass
 
     @app.websocket("/v1/realtime")
     async def realtime_websocket(websocket: WebSocket) -> None:

@@ -28,6 +28,7 @@ export type AgentRecord = {
   cli?: string;
   model?: string;
   builtIn?: boolean;
+  isChiefOfStaff?: boolean;
   bot?: Partial<BotConfig>;
 };
 
@@ -38,6 +39,8 @@ export type Bot = {
   command: string;
   instructions: string;
   enabled: boolean;
+  cli: string;
+  isChiefOfStaff?: boolean;
   model?: string;
   allowedTools: string[];
   permissionMode: PermissionMode;
@@ -77,6 +80,11 @@ export function agentToBot(agent: AgentRecord): Bot {
     instructions:
       typeof bot.instructions === "string" ? bot.instructions : "",
     enabled: true,
+    cli:
+      typeof agent.cli === "string" && agent.cli.trim()
+        ? agent.cli.trim()
+        : "opencode",
+    isChiefOfStaff: agent.isChiefOfStaff === true,
     ...(model ? { model } : {}),
     allowedTools: strList(bot.allowedTools, [...BOT_TOOL_IDS]).filter((tool) =>
       (BOT_TOOL_IDS as readonly string[]).includes(tool),
@@ -153,7 +161,25 @@ export const PROVIDER_MODELS = [
   "lmstudio/llama3.2",
 ] as const;
 
-export const DEFAULT_MODEL = "google/gemini-2.0-flash-exp";
+export const DEFAULT_MODEL = "opencode/muse-ember-1.1-free";
+
+export function inferCli(model: string): string {
+  const prefix = model.split(/[/:]/, 1)[0]?.toLocaleLowerCase() ?? "";
+  return prefix === "opencode" || prefix === "devin" ? prefix : "codex";
+}
+
+export function formatModelLabel(model: string): string {
+  const id = model.includes("/") ? model.slice(model.indexOf("/") + 1) : model;
+  const words = id
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((part) => {
+      if (/^gpt$/i.test(part)) return "GPT";
+      if (/^\d/.test(part)) return part;
+      return part.charAt(0).toLocaleUpperCase() + part.slice(1);
+    });
+  return words.join(" ").replace(/GPT /gi, "GPT-");
+}
 
 const prefsPath = () => join(homedir(), ".memo", "tui.json");
 

@@ -58,7 +58,9 @@ _ONE_TIME_APPROVAL = os.environ.get("MEMO_MCP_ONE_TIME_APPROVAL") == "1"
 _computer_session_granted = False
 
 
-def _gateway_request(path: str, payload: dict | None = None) -> dict:
+def _gateway_request(
+    path: str, payload: dict | None = None, *, timeout: float = 300
+) -> dict:
     from utils.gateway.auth import resolve_gateway_token
 
     port = os.environ.get("GATEWAY_PORT", "4000")
@@ -72,7 +74,7 @@ def _gateway_request(path: str, payload: dict | None = None) -> dict:
         method="POST" if payload is not None else "GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             result = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")
@@ -243,7 +245,14 @@ async def _call_tool(name: str, arguments: dict) -> dict:
             {"target_agent_id": target_id, "task": task},
         )
     if name == _browser.name and "browser" in _ENABLED:
-        return await _browser.execute(arguments)
+        # Run in the gateway so the browser agent shares the same Stagehand
+        # browser that Memo's browser tab shows.
+        return await asyncio.to_thread(
+            _gateway_request,
+            "/v1/browser/tool",
+            {"arguments": arguments},
+            timeout=610,
+        )
     if "computer" in _ENABLED and name in _computer.names:
         if not await _ensure_computer_permission(name):
             return {
@@ -262,6 +271,10 @@ async def _call_tool(name: str, arguments: dict) -> dict:
     if name == "composio_execute" and "integrations" in _ENABLED:
         slug = str(arguments.get("slug") or "")
         slug = slug.rsplit(".", 1)[-1] if "." in slug else slug
+        slug = slug.strip()
+        allowed_slugs = {item.strip().upper() for item in _COMPOSIO_ALLOWED}
+        if "*" not in allowed_slugs and slug.upper() not in allowed_slugs:
+            raise ValueError(f"Composio tool '{slug}' is not allowed for this agent.")
         toolkits = arguments.get("toolkits")
         scope = (
             [str(item) for item in toolkits if str(item).strip()]
@@ -284,14 +297,11 @@ async def _call_tool(name: str, arguments: dict) -> dict:
             if isinstance(toolkits, list) and toolkits
             else _COMPOSIO_TOOLKITS
         )
-        session = _composio.create_session(_COMPOSIO_USER, scope)
-        tools = session.tools()
-        query_l = query.lower()
-        matches = [
-            tool
-            for tool in tools
-            if query_l in json.dumps(tool).lower()
-        ][:25]
+        allowed = None if "*" in _COMPOSIO_ALLOWED else _COMPOSIO_ALLOWED
+        tools = await asyncio.to_thread(
+            _composio.search_tools, _COMPOSIO_USER, scope, query, allowed
+        )
+        matches = tools[:25]
         return {"tools": matches, "count": len(matches)}
     raise ValueError(f"Unknown or disabled tool: {name}")
 

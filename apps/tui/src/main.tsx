@@ -1,7 +1,10 @@
-import React from "react";
-import { render } from "ink";
+import "./suppressWarnings";
+import { createCliRenderer } from "@opentui/core";
+import { createRoot } from "@opentui/react";
 import App from "./App";
 import { SLASH_COMMANDS } from "./completions";
+import { applyTheme, setTerminalPalette, THEME } from "./theme";
+import { loadSettings } from "./settings";
 
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   const width = Math.max(
@@ -15,10 +18,23 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
     console.log(`  ${name.padEnd(width + 2)}${command.description}`);
   }
   console.log(
-    "\nkeys: tab switches between chat and the bot sidebar · " +
-      "type / for commands or @ for files · enter sends",
+    "\nkeys: ctrl+x l opens the bot sidebar · shift+tab cycles bots · " +
+      "ctrl+p commands · type / for commands or @ for files · enter sends",
   );
   process.exit(0);
 }
 
-render(<App />);
+applyTheme(loadSettings().theme);
+const renderer = await createCliRenderer({
+  backgroundColor: THEME.background,
+});
+// Keep the terminal cursor steady instead of blinking.
+renderer.setCursorStyle({ style: "line", blinking: false });
+try {
+  const palette = await renderer.getPalette({ timeout: 400 });
+  setTerminalPalette(palette);
+} catch {
+  setTerminalPalette(null);
+}
+const root = createRoot(renderer);
+root.render(<App />);

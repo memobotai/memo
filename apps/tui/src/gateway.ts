@@ -1,4 +1,7 @@
 import { exec } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { AgentRecord, BotConfig } from "./bots";
 
 export type GatewayEvent = Record<string, unknown> & { type?: string };
@@ -31,16 +34,50 @@ export type InputItem = {
 export const GATEWAY_URL =
   process.env.MEMO_GATEWAY_URL ?? "http://127.0.0.1:4010";
 
-const HEADERS = {
-  "content-type": "application/json",
-  accept: "text/event-stream",
-  "x-memo-desktop": "1",
-  "x-memo-computer-tools": "1",
-};
+let cachedToken: string | null = null;
+
+function gatewayToken(): string {
+  if (cachedToken !== null) return cachedToken;
+  const fromEnv = process.env.MEMO_GATEWAY_TOKEN?.trim();
+  if (fromEnv) {
+    cachedToken = fromEnv;
+    return cachedToken;
+  }
+  for (const path of [
+    join(homedir(), ".memo", "gateway-token"),
+    join(homedir(), ".config", "memo", "gateway-token"),
+  ]) {
+    try {
+      if (!existsSync(path)) continue;
+      const value = readFileSync(path, "utf8").trim();
+      if (value) {
+        cachedToken = value;
+        return value;
+      }
+    } catch {
+      // Try the next location.
+    }
+  }
+  return "";
+}
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = gatewayToken();
+  return token ? { Authorization: `Bearer ${token}`, ...extra } : { ...extra };
+}
+
+const HEADERS = () =>
+  authHeaders({
+    "content-type": "application/json",
+    accept: "text/event-stream",
+    "x-memo-desktop": "1",
+    "x-memo-computer-tools": "1",
+  });
 
 export async function checkGateway(): Promise<boolean> {
   try {
     const response = await fetch(`${GATEWAY_URL}/health/liveliness`, {
+      headers: authHeaders(),
       signal: AbortSignal.timeout(3000),
     });
     return response.ok;
@@ -55,6 +92,7 @@ export async function fetchModelCatalog(): Promise<string[]> {
   if (catalogCache) return catalogCache;
   try {
     const response = await fetch(`${GATEWAY_URL}/v1/models`, {
+      headers: authHeaders(),
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) return [];
@@ -63,7 +101,7 @@ export async function fetchModelCatalog(): Promise<string[]> {
     };
     const ids = (payload.data ?? [])
       .map((item) => (typeof item.id === "string" ? item.id : ""))
-      .filter((id) => id.includes("/"));
+      .filter((id) => id.length > 0);
     catalogCache = ids;
     return ids;
   } catch {
@@ -80,7 +118,9 @@ export type ComposioConnection = {
 
 export async function getComposioStatus(): Promise<boolean> {
   try {
-    const response = await fetch(`${GATEWAY_URL}/v1/composio/status`);
+    const response = await fetch(`${GATEWAY_URL}/v1/composio/status`, {
+      headers: authHeaders(),
+    });
     if (!response.ok) return false;
     const payload = (await response.json()) as { configured?: boolean };
     return payload.configured === true;
@@ -92,7 +132,9 @@ export async function getComposioStatus(): Promise<boolean> {
 export async function listComposioConnections(): Promise<
   ComposioConnection[]
 > {
-  const response = await fetch(`${GATEWAY_URL}/v1/composio/connections`);
+  const response = await fetch(`${GATEWAY_URL}/v1/composio/connections`, {
+    headers: authHeaders(),
+  });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       detail?: string;
@@ -112,7 +154,11 @@ export async function authorizeComposioToolkit(
 ): Promise<{ redirect_url?: string }> {
   const response = await fetch(
     `${GATEWAY_URL}/v1/composio/authorize/${encodeURIComponent(toolkit)}`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: "{}",
+    },
   );
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
@@ -129,7 +175,9 @@ export async function listComposioToolkits(
   const query = search.trim()
     ? `?search=${encodeURIComponent(search.trim())}`
     : "";
-  const response = await fetch(`${GATEWAY_URL}/v1/composio/toolkits${query}`);
+  const response = await fetch(`${GATEWAY_URL}/v1/composio/toolkits${query}`, {
+    headers: authHeaders(),
+  });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       detail?: string;
@@ -153,7 +201,9 @@ export function openExternalUrl(url: string): void {
 }
 
 export async function listAgents(): Promise<AgentRecord[]> {
-  const response = await fetch(`${GATEWAY_URL}/v1/agents`);
+  const response = await fetch(`${GATEWAY_URL}/v1/agents`, {
+    headers: authHeaders(),
+  });
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as {
       detail?: string;
@@ -180,7 +230,7 @@ export async function createAgent(agent: {
 }): Promise<{ id: string }> {
   const response = await fetch(`${GATEWAY_URL}/v1/agents`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(agent),
   });
   if (!response.ok) {
@@ -200,7 +250,7 @@ export async function resolvePermission(
     `${GATEWAY_URL}/v1/permissions/${encodeURIComponent(permissionId)}`,
     {
       method: "POST",
-      headers: HEADERS,
+      headers: HEADERS(),
       body: JSON.stringify({ allowed }),
     },
   );
@@ -222,7 +272,7 @@ export async function* streamResponse(
 ): AsyncGenerator<GatewayEvent> {
   const response = await fetch(`${GATEWAY_URL}/v1/responses`, {
     method: "POST",
-    headers: HEADERS,
+    headers: HEADERS(),
     body: JSON.stringify({
       model: "codex",
       instructions: payload.instructions,

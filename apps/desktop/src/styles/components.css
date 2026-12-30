@@ -6,39 +6,141 @@
   -webkit-app-region: no-drag;
 }
 
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 32%, transparent)
+      transparent;
+  }
+
+  button,
+  a,
+  input,
+  textarea,
+  select,
+  [role="button"] {
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease,
+      color 160ms ease,
+      box-shadow 180ms ease,
+      opacity 160ms ease,
+      transform 160ms ease;
+  }
+
+  button:active:not(:disabled),
+  [role="button"]:active:not(:disabled) {
+    transform: scale(0.985);
+  }
+
+  :focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
+    outline-offset: 2px;
+  }
+}
+
 @layer components {
   .liquid-panel {
-    background: var(--sidebar);
-    box-shadow: none;
+    background: color-mix(in oklab, var(--sidebar) 88%, transparent);
+    backdrop-filter: blur(22px) saturate(1.3);
+    -webkit-backdrop-filter: blur(22px) saturate(1.3);
+    border-right: 1px solid
+      color-mix(in oklab, var(--sidebar-border) 82%, transparent);
+    box-shadow: 1px 0 0 rgb(15 23 42 / 0.02);
   }
 
   .liquid-titlebar {
-    background: var(--card);
-    box-shadow: none;
+    background: color-mix(in oklab, var(--background) 72%, transparent);
+    backdrop-filter: blur(18px) saturate(1.25);
+    -webkit-backdrop-filter: blur(18px) saturate(1.25);
+    border-bottom: 1px solid
+      color-mix(in oklab, var(--border) 65%, transparent);
   }
 
   .liquid-dialog {
-    background: var(--popover);
+    background: color-mix(in oklab, var(--popover) 96%, transparent);
     border: 1px solid var(--border);
-    box-shadow: none;
+    border-radius: 1.25rem;
+    box-shadow: var(--shadow-xl);
+    backdrop-filter: blur(20px);
+  }
+
+  [data-slot="dialog-overlay"] {
+    background: color-mix(in oklab, var(--foreground) 26%, transparent);
+    backdrop-filter: blur(4px);
   }
 
   [data-slot="aui_composer-shell"] {
     background: var(--card);
-    box-shadow: none;
+    border: 1px solid
+      color-mix(in oklab, var(--border) 85%, var(--foreground) 6%);
+    border-radius: 1.25rem;
+    box-shadow: var(--memo-composer-elevation);
+  }
+
+  [data-slot="aui_composer-shell"]:focus-within {
+    border-color: color-mix(in oklab, var(--brand) 58%, var(--border));
+    box-shadow:
+      var(--memo-composer-elevation),
+      0 0 0 4px color-mix(in oklab, var(--brand) 14%, transparent);
+  }
+
+  [data-slot="aui_thread-viewport-footer"] {
+    border-top: 0;
+    background: transparent;
+    padding-bottom: 0.75rem;
+  }
+
+  .aui-composer-send {
+    background: linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--brand) 88%, white),
+      var(--brand)
+    );
+    color: var(--brand-foreground);
+    box-shadow: 0 4px 12px color-mix(in oklab, var(--brand) 32%, transparent);
+  }
+
+  .aui-composer-send:hover {
+    filter: brightness(1.06);
+    box-shadow: 0 6px 18px color-mix(in oklab, var(--brand) 40%, transparent);
+  }
+
+  [data-slot="sidebar-header"] label {
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--muted) 80%, transparent);
+    border-color: transparent;
+    padding-inline: 0.75rem;
+    transition:
+      background-color 160ms ease,
+      box-shadow 160ms ease;
+  }
+
+  [data-slot="sidebar-header"] label:focus-within {
+    background: var(--card);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 14%, transparent);
   }
 
   [data-slot="sidebar-group-label"] {
-    font-family: var(--font-mono);
-    letter-spacing: 0;
-    text-transform: none;
+    font-family: var(--font-sans);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    font-size: 0.68rem;
   }
 
   [data-slot="dialog-title"] {
-    font-family: var(--font-mono);
-    font-weight: 600;
-    letter-spacing: 0;
+    font-family: var(--font-display);
+    font-weight: 650;
+    letter-spacing: -0.02em;
     text-transform: none;
+  }
+
+  [data-slot="sidebar-menu-button"] {
+    border-radius: 0.75rem;
+    transition:
+      background-color 160ms ease,
+      color 160ms ease,
+      box-shadow 160ms ease;
   }
 
   [data-slot="sidebar-menu-button"]:hover {
@@ -46,8 +148,17 @@
   }
 
   [data-slot="sidebar-menu-button"][data-active] {
-    background: var(--sidebar-accent);
+    background: color-mix(in oklab, var(--brand) 12%, var(--sidebar));
     color: var(--sidebar-accent-foreground);
+    box-shadow: inset 0 0 0 1px
+      color-mix(in oklab, var(--brand) 16%, transparent);
+  }
+
+  [data-slot="aui_thread-list-item"] {
+    border-radius: 0.75rem;
+    transition:
+      background-color 150ms ease,
+      color 150ms ease;
   }
 
   [data-slot="aui_thread-list-item"][data-active] {
@@ -57,95 +168,139 @@
 
   [data-slot="aui_thread-list-group-label"] {
     font-size: 0.68rem;
-    font-weight: 500;
-    letter-spacing: 0;
-    text-transform: none;
-  }
-
-  [data-slot="aui_composer-shell"]:focus-within {
-    border-color: var(--brand);
-    box-shadow: none;
-  }
-
-  [data-slot="aui_thread-viewport-footer"] {
-    border-top: 0;
-    background: transparent;
-  }
-
-  .aui-composer-send {
-    background: var(--brand);
-    color: var(--brand-foreground);
-  }
-
-  .aui-composer-send:hover {
-    background: color-mix(in oklab, var(--brand) 88%, var(--foreground));
-  }
-
-  .aui-markdown a,
-  [data-slot="aui_assistant-message-content"] a {
-    color: var(--brand);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    text-decoration-thickness: 1px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
   }
 
   .memo-welcome h1 {
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.035em;
+    font-weight: 650;
+    font-size: clamp(1.7rem, 2.6vw, 2.15rem);
+    background: linear-gradient(
+      120deg,
+      var(--foreground) 20%,
+      color-mix(in oklab, var(--foreground) 62%, var(--brand)) 100%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
 
   .memo-starter,
   .aui-thread-welcome-suggestion {
-    border-radius: 0;
-    transition: none;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: color-mix(in oklab, var(--card) 82%, transparent);
+    box-shadow: var(--shadow-2xs);
+    font-family: var(--font-sans);
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease,
+      box-shadow 180ms ease,
+      transform 160ms ease;
   }
 
-  .memo-starter:hover {
-    border-color: var(--brand);
-    transform: none;
+  .memo-starter:hover,
+  .aui-thread-welcome-suggestion:hover {
+    border-color: color-mix(in oklab, var(--brand) 35%, var(--border));
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
+    transform: translateY(-1px);
   }
 
   .aui-thread-welcome-suggestion {
     min-height: 2rem;
-    font-family: var(--font-mono);
-    font-size: 0.78rem;
+    font-size: 0.8rem;
   }
 
   .memo-thread-viewport {
-    background-color: var(--card);
+    background-color: transparent;
+  }
+
+  .aui-thread-root {
+    background:
+      radial-gradient(
+        60rem 26rem at 50% -10rem,
+        color-mix(in oklab, var(--brand) 8%, transparent),
+        transparent
+      ),
+      linear-gradient(180deg, var(--background), var(--card) 34%);
+  }
+
+  .aui-assistant-bubble {
+    border-left: 0 !important;
+    padding-left: 0 !important;
+    font-size: 0.94rem;
+    line-height: 1.72;
+  }
+
+  .aui-user-message-content {
+    border-left: 0 !important;
+    border-radius: 1.1rem 1.1rem 0.35rem 1.1rem;
+    background: linear-gradient(
+      145deg,
+      color-mix(in oklab, var(--user-bubble) 88%, white),
+      var(--user-bubble)
+    ) !important;
+    color: var(--user-bubble-foreground) !important;
+    padding: 0.65rem 0.95rem !important;
+    box-shadow: 0 6px 18px
+      color-mix(in oklab, var(--user-bubble) 20%, transparent);
   }
 
   .aui-md {
-    font-size: 0.86rem;
-    line-height: 1.65;
+    font-size: 0.94rem;
+    line-height: 1.72;
   }
 
-  .aui-md pre,
-  .aui-md code {
-    font-family: var(--font-mono);
+  .aui-md pre {
+    border-radius: 0.85rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border);
+    background: color-mix(in oklab, var(--muted) 78%, var(--card));
+  }
+
+  .aui-md a,
+  [data-slot="aui_assistant-message-content"] a {
+    color: var(--brand);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
   }
 
   .aui-typing-dots {
-    font-family: var(--font-mono);
+    font-family: var(--font-sans);
     color: var(--muted-foreground);
   }
 
-  .shimmer {
-    display: none !important;
+  .agent-title-pill {
+    border-radius: 999px;
+    border: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+    background: color-mix(in oklab, var(--card) 78%, transparent);
+    box-shadow: var(--shadow-2xs);
+    padding-inline: 0.7rem;
+  }
+
+  .agent-title-pill:hover {
+    background: var(--card);
+    box-shadow: var(--shadow-sm);
   }
 
   .chat-scrollbar {
-    --chat-scrollbar-track: var(--background);
+    --chat-scrollbar-track: transparent;
     --chat-scrollbar-thumb: color-mix(
       in oklab,
-      var(--muted-foreground) 35%,
+      var(--muted-foreground) 28%,
       transparent
     );
   }
 
   .chat-scrollbar::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 8px;
+    height: 8px;
   }
 
   .chat-scrollbar::-webkit-scrollbar-track {
@@ -157,15 +312,16 @@
     background: var(--chat-scrollbar-thumb);
     background-clip: content-box;
     border: 2px solid transparent;
+    border-radius: 999px;
   }
 
   .chat-scrollbar::-webkit-scrollbar-thumb:hover {
-    background: var(--brand);
+    background: color-mix(in oklab, var(--brand) 55%, transparent);
     background-clip: content-box;
   }
 
   .chat-scrollbar::-webkit-scrollbar-thumb:active {
-    background: var(--accent);
+    background: var(--brand);
     background-clip: content-box;
   }
 
@@ -175,25 +331,27 @@
   }
 }
 
-/* Minimal ASCII shell: square corners, flat surfaces, and instant controls
-   across the app, including dialogs portaled outside #root. */
-:root {
-  --radius: 0rem;
+/* Modern UI uses the sans face for labels. Code and raw inputs keep mono. */
+.font-mono {
+  font-family: var(--font-sans);
+  letter-spacing: normal;
 }
 
-body * {
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background-image: none !important;
-  backdrop-filter: none !important;
-  transition: none !important;
+code.font-mono,
+pre.font-mono,
+textarea.font-mono,
+.aui-md pre,
+.aui-md code {
+  font-family: var(--font-mono);
 }
 
-body *:not(.animate-spin) {
-  animation: none !important;
+[role="menu"],
+[role="dialog"] {
+  border-radius: 1rem;
+  box-shadow: var(--shadow-lg);
 }
 
-body :focus-visible {
-  outline: 1px solid var(--brand);
-  outline-offset: 1px;
+[data-slot="dialog-content"] {
+  border-radius: 1.25rem;
+  box-shadow: var(--shadow-xl);
 }

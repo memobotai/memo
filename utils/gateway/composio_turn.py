@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any
 
 from .composio_tools import ComposioTools, as_object
@@ -14,6 +13,85 @@ def tool_name(tool: dict[str, Any]) -> str:
     return tool.get("function", tool).get("name", "")
 
 
+class ComposioToolAdapter:
+    """Expose the allowed Composio session tools inside the Memo tool loop."""
+
+    def __init__(
+        self,
+        session: Any,
+        composio: ComposioTools,
+        user_id: str,
+        toolkits: list[str],
+        tools: list[dict[str, Any]],
+    ) -> None:
+        self._session = session
+        self._composio = composio
+        self._user_id = user_id
+        self._toolkits = toolkits
+        self.names = {tool_name(tool) for tool in tools} - {""}
+        self.responses_definitions = tools
+
+    async def execute(
+        self, name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            result = as_object(
+                await asyncio.to_thread(
+                    self._session.execute, name, arguments=arguments
+                )
+            )
+        except Exception as exc:
+            result = {
+                "error": "Integration request failed. Check the app connection and try again."
+            }
+            message = str(exc).casefold()
+            if len(self._toolkits) == 1 and any(
+                marker in message
+                for marker in (
+                    "auth",
+                    "connect",
+                    "sign in",
+                    "account",
+                    "unauthorized",
+                )
+            ):
+                try:
+                    authorization = await asyncio.to_thread(
+                        self._composio.authorize,
+                        self._user_id,
+                        self._toolkits[0],
+                    )
+                    result.update(
+                        memo_sign_in_url=authorization["redirect_url"],
+                        toolkit=self._toolkits[0],
+                        error=f"Sign in to {self._toolkits[0]} to continue.",
+                    )
+                except Exception:
+                    pass
+            return result
+        if isinstance(result, dict):
+            return result
+        return {"result": result}
+
+
+async def create_composio_tool(
+    composio: ComposioTools,
+    user_id: str,
+    toolkits: list[str],
+    *,
+    allowed_tools: list[str] | None = None,
+) -> ComposioToolAdapter:
+    session = await asyncio.to_thread(composio.create_session, user_id, toolkits)
+    tools = await asyncio.to_thread(session.tools)
+    if not isinstance(tools, list) or not all(isinstance(tool, dict) for tool in tools):
+        raise RuntimeError("Composio returned an invalid tool collection.")
+    available = {tool_name(tool) for tool in tools} - {""}
+    configured = set(["*"] if allowed_tools is None else allowed_tools)
+    allowed = available if "*" in configured else available & configured
+    selected = [tool for tool in tools if tool_name(tool) in allowed]
+    return ComposioToolAdapter(session, composio, user_id, toolkits, selected)
+
+
 async def composio_tool_turn(
     sdk: ModelSDK,
     payload: dict[str, Any],
@@ -22,119 +100,28 @@ async def composio_tool_turn(
     toolkits: list[str],
     *,
     allowed_tools: list[str] | None = None,
+    browser_tool: Any | None = None,
+    computer_tool: Any | None = None,
+    photon_tool: Any | None = None,
+    telegram_tool: Any | None = None,
+    permission_broker: Any | None = None,
+    permission_mode: str = "always_ask",
 ) -> SDKResponseStream:
-    session = await asyncio.to_thread(composio.create_session, user_id, toolkits)
-    tools = await asyncio.to_thread(session.tools)
-    if not isinstance(tools, list) or not all(isinstance(tool, dict) for tool in tools):
-        raise RuntimeError("Composio returned an invalid tool collection.")
-    available = {tool_name(tool) for tool in tools} - {""}
-    configured = set(["*"] if allowed_tools is None else allowed_tools)
-    allowed = available if "*" in configured else available & configured
-    tools = [tool for tool in tools if tool_name(tool) in allowed]
-    original = payload.get("input", [])
-    history = (
-        [{"role": "user", "content": original}]
-        if isinstance(original, str)
-        else list(original)
+    from utils.tools.computer_turn import agent_tool_events
+
+    toolset = await create_composio_tool(
+        composio, user_id, toolkits, allowed_tools=allowed_tools
     )
-    next_payload = {**payload, "tools": [*payload.get("tools", []), *tools]}
-    initial = await sdk.responses({**next_payload, "input": history})
-
-    async def events():
-        stream = initial
-        for turn in range(8):
-            completed = None
-            items: dict[int, dict[str, Any]] = {}
-            async for event in stream.events():
-                if event.get("type") == "response.output_item.done" and isinstance(
-                    event.get("item"), dict
-                ):
-                    items[event.get("output_index", len(items))] = event["item"]
-                if event.get("type") == "response.completed":
-                    completed = event["response"]
-                else:
-                    yield event
-            if completed is None:
-                raise RuntimeError("Agent stream ended before completing.")
-            output = completed.get("output") or list(items.values())
-            calls = [item for item in output if item.get("type") == "function_call"]
-            if not calls:
-                yield {"type": "response.completed", "response": completed}
-                return
-            history.extend(output)
-            for call in calls:
-                name = call.get("name", "")
-                if name not in allowed:
-                    raise RuntimeError(
-                        f"The agent requested a tool outside its Composio session: {name}"
-                    )
-                arguments = json.loads(call.get("arguments") or "{}")
-                if not isinstance(arguments, dict):
-                    raise ValueError("Integration tool arguments must be an object.")
-                call_id = call.get("call_id") or call["id"]
-                yield {
-                    "type": "memo.tool_call.started",
-                    "tool_call": {"id": call_id, "name": name, "arguments": arguments},
-                }
-                try:
-                    result = as_object(
-                        await asyncio.to_thread(
-                            session.execute, name, arguments=arguments
-                        )
-                    )
-                    is_error = bool(
-                        isinstance(result, dict)
-                        and (result.get("error") or result.get("successful") is False)
-                    )
-                except Exception as exc:
-                    result = {
-                        "error": "Integration request failed. Check the app connection and try again."
-                    }
-                    message = str(exc).casefold()
-                    if len(toolkits) == 1 and any(
-                        marker in message
-                        for marker in (
-                            "auth",
-                            "connect",
-                            "sign in",
-                            "account",
-                            "unauthorized",
-                        )
-                    ):
-                        try:
-                            authorization = await asyncio.to_thread(
-                                composio.authorize, user_id, toolkits[0]
-                            )
-                            result.update(
-                                memo_sign_in_url=authorization["redirect_url"],
-                                toolkit=toolkits[0],
-                                error=f"Sign in to {toolkits[0]} to continue.",
-                            )
-                        except Exception:
-                            pass
-                    is_error = True
-                yield {
-                    "type": "memo.tool_call.completed",
-                    "tool_call": {
-                        "id": call_id,
-                        "name": name,
-                        "arguments": arguments,
-                        "result": result,
-                        "is_error": is_error,
-                    },
-                }
-                history.append(
-                    {
-                        "type": "function_call_output",
-                        "call_id": call_id,
-                        "output": json.dumps(result),
-                    }
-                )
-            if turn == 7:
-                raise RuntimeError(
-                    "Agent reached the integration tool limit for this turn."
-                )
-            stream = await sdk.responses({**next_payload, "input": history})
-        raise RuntimeError("Agent reached the integration tool limit for this turn.")
-
-    return SDKResponseStream(events())
+    return SDKResponseStream(
+        agent_tool_events(
+            sdk,
+            payload,
+            browser_tool=browser_tool,
+            computer_tool=computer_tool,
+            photon_tool=photon_tool,
+            telegram_tool=telegram_tool,
+            composio_tool=toolset,
+            permission_broker=permission_broker,
+            permission_mode=permission_mode,
+        )
+    )

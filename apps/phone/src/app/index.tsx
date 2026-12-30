@@ -126,28 +126,24 @@ export default function AgentsScreen() {
             : "Pin",
           onPress: () => togglePin(agentMenu),
         },
-        ...(agentMenu.id !== "memo"
-          ? [
-              {
-                label: agentMenu.isChiefOfStaff
-                  ? "Remove Chief of Staff"
-                  : "Make Chief of Staff",
-                onPress: () => {
-                  hapticSelection();
-                  runAgentAction(() =>
-                    updateAgent(agentMenu.id, {
-                      isChiefOfStaff: !agentMenu.isChiefOfStaff,
-                    }),
-                  );
-                },
-              },
-              {
-                label: "Delete Agent",
-                destructive: true,
-                onPress: () => confirmDeleteAgent(agentMenu),
-              },
-            ]
-          : []),
+        {
+          label: agentMenu.isChiefOfStaff
+            ? "Remove Chief of Staff"
+            : "Make Chief of Staff",
+          onPress: () => {
+            hapticSelection();
+            runAgentAction(() =>
+              updateAgent(agentMenu.id, {
+                isChiefOfStaff: !agentMenu.isChiefOfStaff,
+              }),
+            );
+          },
+        },
+        {
+          label: "Delete Agent",
+          destructive: true,
+          onPress: () => confirmDeleteAgent(agentMenu),
+        },
       ]
     : [];
 

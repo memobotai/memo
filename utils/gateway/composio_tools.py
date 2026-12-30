@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -151,6 +152,79 @@ class ComposioTools:
             for key in list(self._sessions):
                 if key[0] == user_id:
                     del self._sessions[key]
+
+    def search_tools(
+        self,
+        user_id: str,
+        toolkits: list[str],
+        query: str,
+        allowed: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Find real app actions for a query and return function tool schemas."""
+
+        value = str(query).strip()
+        if not value:
+            raise ValueError("query is required.")
+        session = self.create_session(user_id, toolkits)
+        allowed_names = (
+            None
+            if allowed is None or "*" in allowed
+            else {item.strip().upper() for item in allowed if item.strip()}
+        )
+        found: list[dict[str, Any]] = []
+        search = getattr(session, "search", None)
+        if callable(search):
+            payload = as_object(search(query=value))
+            schemas = (
+                payload.get("tool_schemas")
+                if isinstance(payload, dict)
+                else None
+            )
+            if isinstance(schemas, dict):
+                for key, schema in schemas.items():
+                    if not isinstance(schema, dict):
+                        continue
+                    slug = str(schema.get("tool_slug") or key).strip()
+                    if not slug:
+                        continue
+                    if allowed_names and slug.upper() not in allowed_names:
+                        continue
+                    parameters = schema.get("input_schema") or schema.get(
+                        "parameters"
+                    )
+                    if not isinstance(parameters, dict):
+                        parameters = {"type": "object", "properties": {}}
+                    found.append(
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": slug,
+                                "description": str(
+                                    schema.get("description") or ""
+                                ),
+                                "parameters": parameters,
+                            },
+                        }
+                    )
+        if found:
+            return found
+        tools = session.tools()
+        query_lower = value.lower()
+        matches: list[dict[str, Any]] = []
+        for item in tools if isinstance(tools, list) else []:
+            if not isinstance(item, dict):
+                continue
+            function = item.get("function", item)
+            name = (
+                str(function.get("name") or "")
+                if isinstance(function, dict)
+                else ""
+            )
+            if allowed_names and name.upper() not in allowed_names:
+                continue
+            if query_lower in json.dumps(item).lower():
+                matches.append(item)
+        return matches
 
     def session_tools(self, user_id: str, toolkits: list[str]) -> dict[str, Any]:
         session = self.create_session(user_id, toolkits)

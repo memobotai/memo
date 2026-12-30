@@ -1,6 +1,8 @@
-import React from "react";
-import { Box, Text } from "ink";
+import { TextAttributes } from "@opentui/core";
 import type { CompletionItem } from "../completions";
+import { THEME } from "../theme";
+
+const DIM = TextAttributes.DIM;
 
 export function CompletionMenu({
   items,
@@ -10,33 +12,45 @@ export function CompletionMenu({
   selected: number;
 }) {
   if (!items.length) return null;
-  const VISIBLE = 10;
+  const VISIBLE = 8;
   const start = Math.max(
     0,
     Math.min(selected - Math.floor(VISIBLE / 2), items.length - VISIBLE),
   );
   const window = items.slice(start, start + VISIBLE);
   return (
-    <Box flexDirection="column" marginBottom={1}>
-      {start > 0 && <Text dimColor>{`  … ${start} more above`}</Text>}
+    <box
+      flexDirection="column"
+      marginBottom={1}
+      flexShrink={0}
+      backgroundColor={THEME.panel}
+      paddingX={1}
+      alignSelf="center"
+      width="80%"
+    >
+      {start > 0 && (
+        <text fg={THEME.muted} attributes={DIM}>{`  … ${start} more`}</text>
+      )}
       {window.map((item, offset) => {
         const index = start + offset;
+        const active = index === selected;
         return (
-          <Box key={item.label}>
-            <Text
-              color={index === selected ? "#89b4fa" : "#a6adc8"}
-              dimColor={index !== selected}
+          <box key={item.label} flexDirection="row" flexShrink={0}>
+            <text
+              fg={active ? THEME.primary : THEME.text}
+              attributes={active ? undefined : DIM}
+              wrapMode="none"
             >
-              {index === selected ? "▸ " : "  "}
+              {active ? "▸ " : "  "}
               {item.label}
               {item.hint ? `  ${item.hint}` : ""}
-            </Text>
-          </Box>
+            </text>
+          </box>
         );
       })}
       {start + VISIBLE < items.length && (
-        <Text dimColor>{`  … ${items.length - start - VISIBLE} more below`}</Text>
+        <text fg={THEME.muted} attributes={DIM}>{`  … ${items.length - start - VISIBLE} more`}</text>
       )}
-    </Box>
+    </box>
   );
 }

@@ -91,8 +91,7 @@ class AgentStoreTests(TestCase):
             for target in ("auto", "host", "browser"):
                 updated = reloaded.update(created["id"], {"computerTarget": target})
                 self.assertEqual(updated["computerTarget"], target)
-            with self.assertRaises(ValueError):
-                reloaded.delete("memo")
+            self.assertFalse(reloaded.delete("memo"))
 
     def test_empty_store_personality_migration_and_last_agent_deletion(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -164,7 +163,7 @@ class AgentStoreTests(TestCase):
             )
             self.assertEqual(denied.status_code, 403)
             self.assertEqual(client.delete(f"/v1/agents/{agent_id}").status_code, 204)
-            self.assertEqual(client.delete("/v1/agents/memo").status_code, 409)
+            self.assertEqual(client.delete("/v1/agents/memo").status_code, 404)
 
     def test_agent_avatar_url_is_persisted_updated_and_cleared(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

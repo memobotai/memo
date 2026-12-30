@@ -21,7 +21,6 @@ import {
   BOT_TOOL_OPTIONS,
   COMPOSIO_TOOLKITS,
   PERMISSION_MODES,
-  createDefaultMemoAgent,
   defaultBotSettings,
   slugifyBotName,
   type AgentInput,
@@ -148,7 +147,7 @@ export default function AgentScreen() {
   const [avatarUrl, setAvatarUrl] = useState(existing?.avatarUrl ?? "");
   const [cli, setCli] = useState(existing?.cli ?? activeAgent.cli ?? "codex");
   const [model, setModel] = useState(
-    existing?.model ?? activeAgent.model ?? createDefaultMemoAgent().model,
+    existing?.model ?? activeAgent.model ?? "gpt-5.6-luna",
   );
   const [computerTarget, setComputerTarget] = useState<ComputerTarget>(
     existing?.computerTarget ?? "host",
@@ -295,7 +294,7 @@ export default function AgentScreen() {
       composioUserId: existing?.composioUserId ?? "",
       composioToolkits,
       computerTarget,
-      isChiefOfStaff: existing?.id === "memo" ? false : isChiefOfStaff,
+      isChiefOfStaff,
       bot: {
         ...bot,
         command: slugifyBotName(bot.command || name),
@@ -321,7 +320,7 @@ export default function AgentScreen() {
   };
 
   const confirmDelete = () => {
-    if (!existing || existing.id === "memo" || deleting) return;
+    if (!existing || deleting) return;
     Alert.alert(
       `Delete ${existing.name}?`,
       "This removes the agent profile from the gateway. It cannot be undone.",
@@ -774,7 +773,7 @@ export default function AgentScreen() {
                 ios_backgroundColor={palette.secondary}
               />
             </View>
-            {existing?.id !== "memo" ? (
+            {(
               <>
                 <Separator palette={palette} />
                 <View style={styles.switchRow}>
@@ -803,7 +802,7 @@ export default function AgentScreen() {
                   />
                 </View>
               </>
-            ) : null}
+            )}
           </Section>
 
           <Section title="COMPUTER" palette={palette}>
@@ -1038,7 +1037,7 @@ export default function AgentScreen() {
                     : "Create Agent"}
               </Text>
             </Pressable>
-            {existing && existing.id !== "memo" ? (
+            {existing ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Delete Agent"

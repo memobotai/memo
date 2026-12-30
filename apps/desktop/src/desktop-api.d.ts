@@ -20,6 +20,17 @@ declare global {
         getTitlebarModeSync(): "custom" | "native";
         setTitlebarMode(mode: "custom" | "native"): Promise<void>;
       };
+      browserPanel: {
+        start(): Promise<BrowserPanelState>;
+        stop(): void;
+        command(
+          command: "back" | "forward" | "reload" | "home" | "navigate",
+          value?: string,
+        ): Promise<BrowserPanelState>;
+        input(message: Record<string, unknown>): void;
+        onState(onState: (state: BrowserPanelState) => void): () => void;
+        onFrame(onFrame: (frame: BrowserPanelFrame) => void): () => void;
+      };
       streamChat(
         request: {
           id: string;
@@ -210,6 +221,29 @@ declare global {
       };
     };
   }
+
+  type BrowserPanelState = {
+    url: string;
+    title: string;
+    canGoBack: boolean;
+    canGoForward: boolean;
+    connected: boolean;
+    connecting: boolean;
+    error: string;
+  };
+
+  type BrowserPanelFrame = {
+    image: string;
+    metadata: {
+      deviceWidth: number;
+      deviceHeight: number;
+      pageScaleFactor?: number;
+      offsetTop?: number;
+      scrollOffsetX?: number;
+      scrollOffsetY?: number;
+      timestamp?: number;
+    };
+  };
 
   type ChatStreamEvent =
     | { id: string; type: "delta"; content: string }

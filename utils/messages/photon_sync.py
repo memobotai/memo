@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
+from pathlib import Path
 from typing import Any
 
-from utils.messages.shared import ChatSyncBase, chat_database_path
+from utils.messages.shared import (
+    ChatSyncBase,
+    ConversationThreadStore,
+    chat_database_path,
+)
 
 log = logging.getLogger("memo.photon")
 
@@ -86,6 +92,28 @@ def load_agent_groups() -> list[dict[str, Any]]:
     return groups
 
 
+def photon_threads_path() -> Path:
+    override = os.environ.get("MEMO_PHOTON_THREADS_FILE", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".memo" / "photon-threads.json"
+
+
+def photon_base_conversation_key(message: dict[str, Any]) -> str | None:
+    space = message.get("space") if isinstance(message.get("space"), dict) else {}
+    space_id = space.get("id")
+    if not isinstance(space_id, str) or not space_id.strip():
+        return None
+    return space_id.strip()
+
+
+def reset_photon_thread(message: dict[str, Any]) -> str:
+    base_key = photon_base_conversation_key(message)
+    if base_key is None:
+        return ""
+    return ConversationThreadStore(photon_threads_path()).reset(base_key)
+
+
 class PhotonChatSync(ChatSyncBase):
     """Write Photon messages into the desktop's shared chat-history database."""
 
@@ -93,11 +121,11 @@ class PhotonChatSync(ChatSyncBase):
     remote_prefix = "photon"
 
     def conversation_key(self, message: dict[str, Any]) -> str | None:
-        space = message.get("space") if isinstance(message.get("space"), dict) else {}
-        space_id = space.get("id")
-        if not isinstance(space_id, str) or not space_id.strip():
+        base_key = photon_base_conversation_key(message)
+        if base_key is None:
             return None
-        return space_id.strip()
+        suffix = ConversationThreadStore(photon_threads_path()).suffix(base_key)
+        return base_key + suffix
 
     def thread_title(self, message: dict[str, Any]) -> str:
         return _thread_title(message)
@@ -113,4 +141,9 @@ class PhotonChatSync(ChatSyncBase):
         }
 
 
-__all__ = ["PhotonChatSync", "chat_database_path", "load_agent_groups"]
+__all__ = [
+    "PhotonChatSync",
+    "chat_database_path",
+    "load_agent_groups",
+    "reset_photon_thread",
+]

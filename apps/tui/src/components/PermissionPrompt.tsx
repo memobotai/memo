@@ -1,6 +1,9 @@
-import React from "react";
-import { Box, Text } from "ink";
+import { TextAttributes } from "@opentui/core";
 import type { PermissionRequest } from "../gateway";
+import { THEME } from "../theme";
+
+const BOLD = TextAttributes.BOLD;
+const DIM = TextAttributes.DIM;
 
 export function PermissionPrompt({
   permission,
@@ -8,19 +11,27 @@ export function PermissionPrompt({
   permission: PermissionRequest;
 }) {
   return (
-    <Box
+    <box
       flexDirection="column"
-      borderStyle="round"
-      borderColor="yellow"
-      paddingX={1}
+      borderStyle="rounded"
+      border={true}
+      borderColor={THEME.warning}
+      paddingX={2}
       marginY={1}
+      alignSelf="center"
+      width="80%"
+      flexShrink={0}
     >
-      <Text color="yellow" bold>
+      <text fg={THEME.warning} attributes={BOLD}>
         allow computer control?
-      </Text>
-      <Text dimColor>{permission.command}</Text>
-      {permission.cwd && <Text dimColor>{`cwd: ${permission.cwd}`}</Text>}
-      <Text dimColor>{"enter allow · esc deny"}</Text>
-    </Box>
+      </text>
+      <text fg={THEME.text} wrapMode="word">{permission.command}</text>
+      {permission.cwd && (
+        <text fg={THEME.muted} attributes={DIM} wrapMode="word">{`cwd: ${permission.cwd}`}</text>
+      )}
+      <text fg={THEME.muted} attributes={DIM}>
+        {"enter allow · esc deny"}
+      </text>
+    </box>
   );
 }

@@ -9,6 +9,7 @@ import {
   stopManagedGateway,
 } from "./gateway-process";
 import { registerVirtualDesktop } from "./virtual-desktop";
+import { registerInAppBrowser } from "./in-app-browser";
 import { stopAllDesktopControlIndicators } from "./desktop-control-indicator";
 import { registerWorkspace } from "./workspace";
 import { registerSourceUpdater } from "./source-updater";
@@ -28,6 +29,7 @@ registerChatApi();
 registerChatHistory();
 registerGatewayLifecycle();
 registerVirtualDesktop();
+registerInAppBrowser();
 registerWorkspace();
 registerSourceUpdater();
 

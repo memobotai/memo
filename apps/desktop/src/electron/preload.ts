@@ -14,6 +14,26 @@ contextBridge.exposeInMainWorld("desktopApi", {
     getTitlebarModeSync: () => ipcRenderer.sendSync("window:titlebar-mode-sync"),
     setTitlebarMode: (mode: "custom" | "native") => ipcRenderer.invoke("window:set-titlebar-mode", mode),
   },
+  browserPanel: {
+    start: () => ipcRenderer.invoke("browser-panel:start"),
+    stop: () => ipcRenderer.send("browser-panel:stop"),
+    command: (command: string, value?: string) =>
+      ipcRenderer.invoke("browser-panel:command", command, value),
+    input: (message: Record<string, unknown>) =>
+      ipcRenderer.send("browser-panel:input", message),
+    onState: (onState: (state: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: unknown) =>
+        onState(state);
+      ipcRenderer.on("browser-panel:state", listener);
+      return () => ipcRenderer.removeListener("browser-panel:state", listener);
+    },
+    onFrame: (onFrame: (frame: unknown) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, frame: unknown) =>
+        onFrame(frame);
+      ipcRenderer.on("browser-panel:frame", listener);
+      return () => ipcRenderer.removeListener("browser-panel:frame", listener);
+    },
+  },
   streamChat: (
     request: {
       id: string;

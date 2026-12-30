@@ -1,8 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { isThemeName, type ThemeName } from "./theme";
 
 export type TuiSettings = {
+  theme: ThemeName;
   systemPromptPath: string;
   voiceModel: string;
   sttModel: string;
@@ -13,7 +15,7 @@ export type TuiSettings = {
 };
 
 export const SETTINGS_FIELDS: Array<{
-  key: keyof TuiSettings;
+  key: Exclude<keyof TuiSettings, "theme">;
   label: string;
 }> = [
   { key: "systemPromptPath", label: "system prompt path" },
@@ -26,6 +28,7 @@ export const SETTINGS_FIELDS: Array<{
 ];
 
 export const DEFAULT_SETTINGS: TuiSettings = {
+  theme: "terminal",
   systemPromptPath: "",
   voiceModel: "",
   sttModel: "",
@@ -51,6 +54,7 @@ export function loadSettings(): TuiSettings {
       const value = raw[key];
       if (typeof value === "string") settings[key] = value;
     }
+    if (isThemeName(raw.theme)) settings.theme = raw.theme;
     return settings;
   } catch {
     return { ...DEFAULT_SETTINGS };

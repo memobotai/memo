@@ -2,10 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { KeyRoundIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useAgents } from "@/agents/agent-provider";
 
 export function ApiKeysPanel() {
-  const { builtInAgent } = useAgents();
   const [composioKey, setComposioKey] = useState("");
   const [hasComposioKey, setHasComposioKey] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,13 +38,7 @@ export function ApiKeysPanel() {
   const [telegramAllowed, setTelegramAllowed] = useState("");
   const [hasTelegramAllowed, setHasTelegramAllowed] = useState(false);
   const [telegramAllowedBusy, setTelegramAllowedBusy] = useState(false);
-  const photonBots = useMemo(
-    () => [
-      { id: builtInAgent.id, name: builtInAgent.name || "Memo" },
-      ...gatewayBots.filter((bot) => bot.id !== builtInAgent.id),
-    ],
-    [builtInAgent.id, builtInAgent.name, gatewayBots],
-  );
+  const photonBots = gatewayBots;
 
   useEffect(() => {
     void window.desktopApi

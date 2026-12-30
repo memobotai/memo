@@ -85,7 +85,7 @@ export function SettingsDialog({
                     key={item.id}
                     type="button"
                     onClick={() => setSection(item.id)}
-                    className={`flex h-9 items-center gap-2 border-l-2 px-2 font-mono text-xs ${section === item.id ? "border-brand bg-accent text-foreground" : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+                    className={`flex h-9 items-center gap-2 rounded-xl px-2.5 font-mono text-xs transition-colors ${section === item.id ? "bg-accent font-medium text-accent-foreground shadow-xs" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}
                   >
                     <Icon className="size-4 shrink-0" />
                     {item.label.toLowerCase()}

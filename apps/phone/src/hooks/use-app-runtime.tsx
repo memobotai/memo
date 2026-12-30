@@ -208,9 +208,7 @@ function memoAgentPayload(
     model,
     composioEnabled:
       bot.allowedTools.includes("integrations") &&
-      (botUsesExistingApps
-        ? agent.composioEnabled
-        : botComposioApps.length > 0),
+      (botUsesExistingApps || botComposioApps.length > 0),
     composioUserId: agent.composioUserId,
     composioToolkits: botComposioApps,
     computerTarget: agent.computerTarget,

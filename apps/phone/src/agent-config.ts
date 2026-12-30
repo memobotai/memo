@@ -274,17 +274,16 @@ export function normalizeBotSettings(
   };
 }
 
-export function createDefaultMemoAgent(): AgentProfile {
-  const bot = defaultBotSettings("Memo");
+export function createEmptyAgent(): AgentProfile {
+  const bot = defaultBotSettings("bot");
   return {
-    id: "memo",
-    name: "Memo",
-    role: "General assistant",
-    description: "A practical general assistant.",
-    instructions:
-      "You are Memo, a capable general assistant. Do the task, use your tools, and keep the answer tight.",
+    id: "",
+    name: "No agent",
+    role: "",
+    description: "",
+    instructions: "",
     style: "balanced",
-    soul: "Direct, curious, and a little playful. The :P is part of the personality; never sycophantic.",
+    soul: "",
     cli: "codex",
     model: "gpt-5.6-luna",
     color: "var(--primary)",
@@ -293,7 +292,6 @@ export function createDefaultMemoAgent(): AgentProfile {
     composioToolkits: [],
     computerTarget: "host",
     isChiefOfStaff: false,
-    builtIn: true,
     bot,
     command: bot.command,
   };
